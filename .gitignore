@@ -1,0 +1,16 @@
+# Build output
+/target/
+/dist/
+
+# Local configuration and signing material
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.key
+
+# Desktop metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
