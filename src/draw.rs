@@ -4,7 +4,7 @@
 
 use tiny_skia::*;
 
-/// The look of every surface: 0 dark, 1 light, 2 OLED (nearly black). Chosen in the tray panel.
+// The look of every surface: 0 dark, 1 light, 2 OLED (nearly black). Chosen in the tray panel.
 thread_local! {
     // A renderer owns its palette. Offline previews and other renderers must
     // never change the theme in the middle of a frame.

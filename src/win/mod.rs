@@ -1,5 +1,7 @@
 mod input;
 pub mod layer;
+#[cfg(test)]
+mod smoke;
 pub mod text;
 use crate::{
     app::{Action, App, Command},

@@ -175,3 +175,12 @@ fn protect(bytes: &[u8], seal: bool) -> io::Result<Vec<u8>> {
         Ok(v)
     }
 }
+
+#[test]
+#[cfg(windows)]
+fn settings_seal_round_trips_in_memory() {
+    let original = b"SkyGlide test configuration";
+    let sealed = protect(original, true).unwrap();
+    assert_ne!(&sealed, original);
+    assert_eq!(protect(&sealed, false).unwrap(), original);
+}
