@@ -5,14 +5,18 @@
 use tiny_skia::*;
 
 /// The look of every surface: 0 dark, 1 light, 2 OLED (nearly black). Chosen in the tray panel.
-static THEME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    // A renderer owns its palette. Offline previews and other renderers must
+    // never change the theme in the middle of a frame.
+    static THEME: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
 
 pub fn set_theme(t: u8) {
-    THEME.store(t.min(2), std::sync::atomic::Ordering::Relaxed);
+    THEME.set(t.min(2));
 }
 
 pub fn theme() -> u8 {
-    THEME.load(std::sync::atomic::Ordering::Relaxed)
+    THEME.get()
 }
 
 pub fn pick(dark: u32, light: u32, oled: u32) -> u32 {
@@ -397,4 +401,16 @@ pub fn stroke_circle(pm: &mut PixmapMut, cx: f32, cy: f32, r: f32, w: f32, rgb: 
         };
         pm.stroke_path(&p, &paint(rgb, a), &stroke, Transform::identity(), None);
     }
+}
+
+#[test]
+fn palettes_are_local_to_each_renderer() {
+    set_theme(1);
+    std::thread::spawn(|| {
+        set_theme(2);
+        assert_eq!(glass_rgb(), 0x000000);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(glass_rgb(), 0xf3f4f7);
 }
