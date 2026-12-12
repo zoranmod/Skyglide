@@ -1,7 +1,7 @@
 pub mod anim;
 pub mod icons;
 use crate::{
-    app::{Action, App, Page},
+    app::{Action, App, InputStatus, Page},
     config::MAX,
     draw::*,
     engine::Role,
@@ -101,23 +101,34 @@ impl Scene {
         v.text(64., 48., 236., header.1, Font::Small, muted());
         let mut y = 64.;
         let paired = cfg.row.len() > 1;
-        let warn_text = if app.network_failed {
-            Some("Network unavailable. Check port 47919.")
-        } else if app.needs_input() && !app.ready {
-            Some(if cfg!(windows) {
-                "Input unavailable. Reopen SkyGlide."
-            } else {
-                "Allow input control in System Settings"
-            })
+        let (warn_text, action): (_, Option<Action>) = if app.network_failed {
+            (Some("Network unavailable. Check port 47919."), None)
         } else {
-            app.warning
+            match app.input {
+                InputStatus::Idle | InputStatus::Ready => (app.warning, None),
+                InputStatus::Unavailable => {
+                    (Some("Input unavailable. Quit and reopen SkyGlide."), None)
+                }
+                #[cfg(any(target_os = "macos", test))]
+                InputStatus::Needs(p) => {
+                    use crate::app::Permission;
+                    let message = match p {
+                        Permission::Accessibility => "Enable SkyGlide in Accessibility",
+                        Permission::InputMonitoring => "Enable SkyGlide in Input Monitoring",
+                    };
+                    (Some(message), Some(Permissions(p)))
+                }
+            }
         };
         if let Some(msg) = warn_text {
             v.parts.push(Card(y, 38.));
             v.symbol(32., y + 19., Icon::Shield, warn());
-            v.text(50., y + 19., 248., msg, Font::Small, warn());
-            if !app.ready && !cfg!(windows) {
-                v.slots.push((Permissions, [X, y, WIDTH, 38.]))
+            if let Some(a) = action {
+                v.text(50., y + 19., 222., msg, Font::Small, warn());
+                v.symbol(287., y + 19., Icon::Right, tool_ink());
+                v.slots.push((a, [X, y, WIDTH, 38.]))
+            } else {
+                v.text(50., y + 19., 248., msg, Font::Small, warn());
             }
             y += 48.;
         }

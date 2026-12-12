@@ -4,7 +4,7 @@ pub mod layer;
 mod smoke;
 pub mod text;
 use crate::{
-    app::{Action, App, Command},
+    app::{Action, App, Command, InputStatus},
     config::Settings,
     engine::Point,
     glass::Layer,
@@ -235,7 +235,13 @@ impl Host {
             } else {
                 None
             };
-            self.app.set_ready(self.hooks.is_some());
+            self.app.set_input(if !self.watch {
+                InputStatus::Idle
+            } else if self.hooks.is_some() {
+                InputStatus::Ready
+            } else {
+                InputStatus::Unavailable
+            });
             SetTimer(self.hwnd, TICK, if self.watch { 50 } else { 500 }, None);
         }
         if self.app.dirty {

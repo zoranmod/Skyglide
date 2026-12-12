@@ -81,6 +81,40 @@ fn panel_hit_testing() {
     }
 }
 #[test]
+fn permission_rows_track_each_change_and_never_cover_network_errors() {
+    use crate::app::{Command, InputStatus, Permission};
+    let mut app = example();
+    let mut panel = Panel::new(&app, 1.);
+    let position = |p: &Panel| p.hit(116, 119);
+    for p in [Permission::Accessibility, Permission::InputMonitoring] {
+        app.set_input(InputStatus::Needs(p));
+        panel.sync(&app);
+        assert_eq!(position(&panel), Some(Action::Permissions(p)));
+        assert!(app.click(Action::Permissions(p), Point::default()) == Command::Permissions(p));
+        panel.pressed = position(&panel);
+    }
+    app.network_failed = true;
+    panel.sync(&app);
+    assert!(panel.pressed.is_none());
+    assert!(position(&panel).is_none());
+    app.network_failed = false;
+    for status in [
+        InputStatus::Unavailable,
+        InputStatus::Idle,
+        InputStatus::Ready,
+    ] {
+        app.set_input(status);
+        panel.sync(&app);
+        assert!(!matches!(position(&panel), Some(Action::Permissions(_))));
+        assert!(
+            app.click(
+                Action::Permissions(Permission::Accessibility),
+                Point::default()
+            ) == Command::None
+        );
+    }
+}
+#[test]
 fn local_preferences_and_pair_cancellation() {
     let mut a = example();
     let p = Point::default();

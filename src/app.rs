@@ -17,6 +17,20 @@ pub enum Page {
     Pair,
     Forget(Id),
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InputStatus {
+    Idle,
+    Ready,
+    Unavailable,
+    #[cfg(any(target_os = "macos", test))]
+    Needs(Permission),
+}
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Permission {
+    Accessibility,
+    InputMonitoring,
+}
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
     Select(Id),
@@ -32,7 +46,8 @@ pub enum Action {
     Shift(Id, bool),
     Forget(Id),
     Remove,
-    Permissions,
+    #[cfg(any(target_os = "macos", test))]
+    Permissions(Permission),
 }
 #[derive(Default, Clone, Copy, PartialEq)]
 pub enum Command {
@@ -40,7 +55,8 @@ pub enum Command {
     None,
     Close,
     Quit,
-    Permissions,
+    #[cfg(any(target_os = "macos", test))]
+    Permissions(Permission),
 }
 
 struct Pairing {
@@ -61,7 +77,7 @@ pub struct App {
     pub open: bool,
     pub dirty: bool,
     pub warning: Option<&'static str>,
-    pub ready: bool,
+    pub input: InputStatus,
     pub network_failed: bool,
     last_ping: Instant,
 }
@@ -92,7 +108,11 @@ impl App {
             dirty: true,
             warning: None,
             network_failed: false,
-            ready: !live,
+            input: if live {
+                InputStatus::Idle
+            } else {
+                InputStatus::Ready
+            },
             last_ping: Instant::now(),
         }
     }
@@ -102,11 +122,12 @@ impl App {
     pub fn needs_input(&self) -> bool {
         !self.links.is_empty()
     }
-    pub fn set_ready(&mut self, ready: bool) {
-        if ready != self.ready {
-            self.ready = ready;
+    pub fn set_input(&mut self, status: InputStatus) {
+        if status != self.input {
+            let was_ready = self.input == InputStatus::Ready;
+            self.input = status;
             self.dirty = true;
-            if !ready {
+            if was_ready {
                 self.stop()
             }
         }
@@ -190,7 +211,7 @@ impl App {
         let mut cfg = self.cfg.clone();
         match a {
             Action::Select(id) => {
-                if id != cfg.me && self.ready && self.online(&id) {
+                if id != cfg.me && self.input == InputStatus::Ready && self.online(&id) {
                     self.engine.start(&self.route, id, None, cursor, now);
                     self.flush();
                     return Command::Close;
@@ -262,7 +283,12 @@ impl App {
                     }
                 }
             }
-            Action::Permissions => return Command::Permissions,
+            #[cfg(any(target_os = "macos", test))]
+            Action::Permissions(p)
+                if self.input == InputStatus::Needs(p) && !self.network_failed =>
+            {
+                return Command::Permissions(p);
+            }
             Action::Quit => {
                 self.stop();
                 return Command::Quit;
@@ -356,8 +382,13 @@ impl App {
                     return;
                 }
                 let old = self.engine.role;
-                self.engine
-                    .network(&self.route, id, m, at, self.ready && !self.open);
+                self.engine.network(
+                    &self.route,
+                    id,
+                    m,
+                    at,
+                    self.input == InputStatus::Ready && !self.open,
+                );
                 self.dirty |= old != self.engine.role;
                 self.flush();
             }
@@ -416,7 +447,7 @@ impl App {
         eat
     }
     pub fn local_move(&mut self, p: Point, dx: i32, drag: bool) {
-        if self.open || !self.ready || self.engine.active() {
+        if self.open || self.input != InputStatus::Ready || self.engine.active() {
             return;
         }
         self.engine

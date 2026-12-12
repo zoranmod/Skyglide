@@ -3,7 +3,7 @@ mod input;
 mod surface;
 pub mod text;
 use crate::{
-    app::{Action, App, Command},
+    app::{Action, App, Command, InputStatus},
     config::Settings,
     ui::{self, anim, Panel},
 };
@@ -160,18 +160,21 @@ impl Host {
                     self.app.stop();
                     self.app.engine.screens = screens
                 }
-                if !input::allowed() {
-                    self.app.set_ready(false);
-                    self.tap = None
-                } else if !self.tap.as_ref().is_some_and(input::Tap::active) {
-                    self.app.set_ready(false);
+                let allowed = input::allowed();
+                if !allowed || !self.tap.as_ref().is_some_and(input::Tap::active) {
+                    if self.app.input == InputStatus::Ready {
+                        self.app.set_input(InputStatus::Idle);
+                    }
                     self.tap = None;
-                    self.tap = input::Tap::new();
-                    self.app.set_ready(self.tap.is_some());
+                    if allowed {
+                        self.tap = input::Tap::new().filter(input::Tap::active);
+                    }
                 }
+                self.app
+                    .set_input(input::status(allowed, self.tap.is_some()));
             }
-        } else if self.tap.is_some() {
-            self.app.set_ready(false);
+        } else if self.last_check.is_some() {
+            self.app.set_input(InputStatus::Idle);
             self.tap = None;
             self.last_check = None
         }
@@ -279,9 +282,13 @@ impl Host {
     }
     fn click(&mut self, a: Action) {
         match self.app.click(a, input::cursor()) {
-            Command::Permissions => {
+            Command::Permissions(p) => {
                 self.close();
-                input::request();
+                if self.app.needs_input() {
+                    input::request(p);
+                    self.last_check = None;
+                    self.tick();
+                }
             }
             Command::Close => self.close(),
             Command::Quit => unsafe {

@@ -1,6 +1,7 @@
 //! Active only while another trusted computer is connected. No screen capture.
 use super::{ffi::*, with_host};
 use crate::{
+    app::{InputStatus, Permission},
     engine::{Effect, Held, Input, Point, Role, Screen, Screens},
     keys,
 };
@@ -40,14 +41,79 @@ thread_local! {
     static LAST:RefCell<Option<(Instant,Point,u8,i64)>>=const{RefCell::new(None)};
 }
 
-pub fn request() {
+pub fn request(permission: Permission) {
+    // Only after a click. A denied request may no longer display a system
+    // prompt, so also open the matching pane as in Skyshot's welcome panel.
+    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+    use objc2_foundation::NSString;
     unsafe {
-        if !CGPreflightPostEventAccess() {
-            CGRequestPostEventAccess();
-        } else if !CGPreflightListenEventAccess() {
-            CGRequestListenEventAccess();
+        let pane = match permission {
+            Permission::Accessibility => {
+                if !AXIsProcessTrusted() {
+                    let key = kAXTrustedCheckOptionPrompt as *const AnyObject;
+                    let yes: Retained<AnyObject> =
+                        msg_send![class!(NSNumber), numberWithBool: true];
+                    let opts: Retained<AnyObject> =
+                        msg_send![class!(NSDictionary), dictionaryWithObject: &*yes, forKey: key];
+                    AXIsProcessTrustedWithOptions(Retained::as_ptr(&opts) as Ref);
+                } else if !CGPreflightPostEventAccess() {
+                    CGRequestPostEventAccess();
+                } else {
+                    return;
+                }
+                "Privacy_Accessibility"
+            }
+            Permission::InputMonitoring if allowed() && !CGPreflightListenEventAccess() => {
+                CGRequestListenEventAccess();
+                "Privacy_ListenEvent"
+            }
+            _ => return,
+        };
+        let address = NSString::from_str(&format!(
+            "x-apple.systempreferences:com.apple.preference.security?{pane}"
+        ));
+        let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: &*address];
+        if let Some(url) = url {
+            let workspace: Retained<AnyObject> = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let _: bool = msg_send![&*workspace, openURL: &*url];
         }
     }
+}
+
+// Do not request an extra permission if Accessibility already enables the tap.
+pub fn status(allowed: bool, active: bool) -> InputStatus {
+    classify(allowed, active, || unsafe {
+        CGPreflightListenEventAccess()
+    })
+}
+fn classify(allowed: bool, active: bool, listening: impl FnOnce() -> bool) -> InputStatus {
+    if !allowed {
+        InputStatus::Needs(Permission::Accessibility)
+    } else if active {
+        InputStatus::Ready
+    } else if !listening() {
+        InputStatus::Needs(Permission::InputMonitoring)
+    } else {
+        InputStatus::Unavailable
+    }
+}
+#[test]
+fn request_only_the_missing_permission() {
+    let skip = || panic!("never check listening when unnecessary");
+    assert_eq!(
+        classify(false, false, skip),
+        InputStatus::Needs(Permission::Accessibility)
+    );
+    assert_eq!(
+        classify(false, true, skip),
+        InputStatus::Needs(Permission::Accessibility)
+    );
+    assert_eq!(classify(true, true, skip), InputStatus::Ready);
+    assert_eq!(
+        classify(true, false, || false),
+        InputStatus::Needs(Permission::InputMonitoring)
+    );
+    assert_eq!(classify(true, false, || true), InputStatus::Unavailable);
 }
 pub fn allowed() -> bool {
     unsafe { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
