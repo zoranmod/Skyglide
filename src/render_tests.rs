@@ -115,6 +115,53 @@ fn permission_rows_track_each_change_and_never_cover_network_errors() {
     }
 }
 #[test]
+fn rename_then_cancel_save_and_reset() {
+    use crate::name_field::Edit;
+    let mut a = example();
+    let id = a.cfg.me;
+    let p = Point::default();
+    a.show();
+    a.click(Action::Settings, p);
+    for s in [1., 1.25, 1.5, 2.] {
+        let panel = Panel::new(&a, s);
+        assert_eq!(
+            panel.hit((217. * s) as i32, (122. * s) as i32),
+            Some(Action::Rename(id))
+        );
+    }
+    a.click(Action::Rename(id), p);
+    a.edit_name(Edit::Type("Cancel me"), false);
+    a.click(Action::Cancel, p);
+    assert_eq!(a.cfg.local().label(), "Desktop");
+    a.click(Action::Rename(id), p);
+    a.edit_name(Edit::Backspace, false);
+    a.click(Action::SaveName, p);
+    assert_eq!(a.page, Page::Rename(id));
+    assert!(a.warning.is_some());
+    a.edit_name(Edit::Type("  Kućni PC  "), false);
+    let panel = Panel::new(&a, 1.25);
+    assert!(panel.name_click(&mut a, 88, 191));
+    assert_eq!(a.name.caret, 0);
+    a.edit_name(Edit::End, false);
+    a.click(Action::SaveName, p);
+    assert_eq!(a.cfg.local().label(), "Kućni PC");
+    let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&a.cfg).unwrap()).unwrap();
+    assert_eq!(restored.local().label(), "Kućni PC");
+    assert_eq!(restored.me, id);
+    a.click(Action::Rename(id), p);
+    a.click(Action::ResetName, p);
+    assert_eq!(a.cfg.local().label(), "Desktop");
+    let old_format = serde_json::to_string(&a.cfg).unwrap();
+    assert!(!old_format.contains("alias"));
+    assert_eq!(
+        serde_json::from_str::<Settings>(&old_format)
+            .unwrap()
+            .local()
+            .label(),
+        "Desktop"
+    );
+}
+#[test]
 fn local_preferences_and_pair_cancellation() {
     let mut a = example();
     let p = Point::default();
@@ -137,7 +184,11 @@ fn preview() {
         for scale in [1., 1.25, 1.5, 2.] {
             let mut a = example();
             a.cfg.theme = theme;
-            for example in ["start", "pair", "panel", "settings", "lost", "forget"] {
+            for example in [
+                "start", "pair", "panel", "settings", "rename", "access", "listen", "lost",
+                "forget",
+            ] {
+                a.input = crate::app::InputStatus::Ready;
                 match example {
                     "pair" => a.page = Page::Pair,
                     "panel" => {
@@ -147,12 +198,14 @@ fn preview() {
                             Peer {
                                 id: [1; 32],
                                 name: "MacBook".into(),
+                                alias: None,
                                 mac: true,
                             },
                         );
                         a.cfg.row.push(Peer {
                             id: [2; 32],
                             name: "Studio PC".into(),
+                            alias: None,
                             mac: false,
                         });
                         a.route.row = a.cfg.row.iter().map(|p| p.id).collect();
@@ -160,6 +213,20 @@ fn preview() {
                         a.engine.peer = Some([1; 32]);
                     }
                     "settings" => a.page = Page::Settings,
+                    "rename" => {
+                        a.click(Action::Rename(a.cfg.me), Point::default());
+                    }
+                    "access" | "listen" => {
+                        use crate::app::{InputStatus, Permission};
+                        a.page = Page::Home;
+                        a.engine.role = Role::Local;
+                        a.engine.peer = None;
+                        a.input = InputStatus::Needs(if example == "access" {
+                            Permission::Accessibility
+                        } else {
+                            Permission::InputMonitoring
+                        });
+                    }
                     "lost" => {
                         a.page = Page::Home;
                         a.route.row.remove(0);

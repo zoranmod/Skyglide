@@ -8,6 +8,7 @@ use crate::{
     config::Settings,
     engine::Point,
     glass::Layer,
+    name_field::Edit,
     ui::{self, anim, Panel},
     wide,
 };
@@ -76,6 +77,7 @@ struct Host {
     lost: Option<Instant>,
     restart: u32,
     tip: String,
+    tray_retry: Option<Instant>,
     watch: bool,
 }
 struct Fly {
@@ -177,6 +179,15 @@ impl Fly {
     }
 }
 
+fn register_tray(action: u32, mut notify: impl FnMut(u32) -> bool) -> bool {
+    let other = if action == NIM_ADD {
+        NIM_MODIFY
+    } else {
+        NIM_ADD
+    };
+    notify(action) || notify(other)
+}
+
 impl Host {
     unsafe fn tray(&mut self, action: u32) {
         let mut data: NOTIFYICONDATAW = zeroed();
@@ -185,8 +196,12 @@ impl Host {
         data.uID = 1;
         data.uCallbackMessage = TRAY;
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-        self.tip = self.app.tip();
-        for (d, c) in data.szTip.iter_mut().take(127).zip(self.tip.encode_utf16()) {
+        if action == NIM_DELETE {
+            Shell_NotifyIconW(action, &data);
+            return;
+        }
+        let tip = self.app.tip();
+        for (d, c) in data.szTip.iter_mut().take(127).zip(tip.encode_utf16()) {
             *d = c
         }
         let size = GetSystemMetrics(SM_CXSMICON).clamp(16, 64) as u32;
@@ -221,8 +236,21 @@ impl Host {
             mask.as_ptr(),
             pix.data().as_ptr(),
         );
-        data.hIcon = icon;
-        Shell_NotifyIconW(action, &data);
+        data.hIcon = if icon.is_null() {
+            LoadIconW(null_mut(), IDI_APPLICATION)
+        } else {
+            icon
+        };
+        // Explorer can be absent while starting or rebuilding the taskbar.
+        // Recover both a duplicate add and an update for a lost registration.
+        let registered = !data.hIcon.is_null()
+            && register_tray(action, |operation| Shell_NotifyIconW(operation, &data) != 0);
+        if registered {
+            self.tip = tip;
+            self.tray_retry = None;
+        } else {
+            self.tray_retry = Some(Instant::now() + Duration::from_secs(2));
+        }
         if !icon.is_null() {
             DestroyIcon(icon);
         }
@@ -244,10 +272,14 @@ impl Host {
             });
             SetTimer(self.hwnd, TICK, if self.watch { 50 } else { 500 }, None);
         }
-        if self.app.dirty {
-            if self.app.tip() != self.tip {
-                self.tray(NIM_MODIFY)
+        if let Some(retry) = self.tray_retry {
+            if Instant::now() >= retry {
+                self.tray(NIM_ADD);
             }
+        } else if self.app.dirty && self.app.tip() != self.tip {
+            self.tray(NIM_MODIFY)
+        }
+        if self.app.dirty {
             if let Some(f) = &mut self.fly {
                 f.panel.sync(&self.app);
                 f.render(self.hwnd)
@@ -354,6 +386,10 @@ impl Host {
                         f.render(self.hwnd)
                     }
                 } else if m == WM_LBUTTONDOWN {
+                    if f.panel.name_click(&mut self.app, x, y) {
+                        self.refresh();
+                        return Some(0);
+                    }
                     f.panel.pressed = hit;
                     SetCapture(self.hwnd);
                 } else {
@@ -376,6 +412,37 @@ impl Host {
                     f.panel.pressed = None
                 }
             }
+            WM_CHAR if self.app.editing_name() => {
+                if let Some(c) = char::from_u32(w as u32).filter(|c| !c.is_control()) {
+                    self.app.edit_name(Edit::Type(&c.to_string()), false);
+                    self.refresh();
+                }
+            }
+            WM_KEYDOWN if self.app.editing_name() => {
+                let shift = GetKeyState(VK_SHIFT as i32) < 0;
+                let edit = match w as u16 {
+                    VK_A if GetKeyState(VK_CONTROL as i32) < 0 => Some(Edit::All),
+                    VK_LEFT => Some(Edit::Left),
+                    VK_RIGHT => Some(Edit::Right),
+                    VK_HOME => Some(Edit::Start),
+                    VK_END => Some(Edit::End),
+                    VK_BACK => Some(Edit::Backspace),
+                    VK_DELETE => Some(Edit::Delete),
+                    VK_ESCAPE => {
+                        self.click(Action::Cancel);
+                        None
+                    }
+                    VK_RETURN if l & (1 << 30) == 0 => {
+                        self.click(Action::SaveName);
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(key) = edit {
+                    self.app.edit_name(key, shift);
+                    self.refresh();
+                }
+            }
             WM_KEYDOWN => {
                 let f = self.fly.as_mut()?;
                 match w as u16 {
@@ -391,12 +458,20 @@ impl Host {
                             .step(w == VK_UP as usize || GetKeyState(VK_SHIFT as i32) < 0);
                         f.render(self.hwnd)
                     }
+                    VK_SPACE if matches!(f.panel.hover, Some(Action::Rename(_))) => {
+                        // Let WM_CHAR activate this row so Space isn't also typed in the field.
+                    }
                     VK_SPACE | VK_RETURN if l & (1 << 30) == 0 => {
                         if let Some(a) = f.panel.hover {
                             self.click(a)
                         }
                     }
                     _ => {}
+                }
+            }
+            WM_CHAR if w == VK_SPACE as usize && l & (1 << 30) == 0 => {
+                if let Some(a @ Action::Rename(_)) = self.fly.as_ref().and_then(|f| f.panel.hover) {
+                    self.click(a)
                 }
             }
             WM_KILLFOCUS => {
@@ -466,7 +541,6 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
         }
         WINDOW.store(hwnd as usize, Ordering::Release);
         input::setup_park();
-        let first = cfg.row.len() == 1;
         let app = App::new(cfg, input::screens(), true);
         let mut host = Host {
             app,
@@ -476,14 +550,15 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             lost: None,
             restart: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             tip: String::new(),
+            tray_retry: None,
             watch: false,
         };
         host.tray(NIM_ADD);
         HOST.with(|h| *h.borrow_mut() = Some(host));
         SetTimer(hwnd, TICK, 500, None);
-        if first {
-            PostMessageW(hwnd, OPEN, 0, 0);
-        }
+        // A manual launch always opens the panel, even if the icon is in
+        // Windows' hidden icons menu or Explorer is still starting.
+        PostMessageW(hwnd, OPEN, 0, 0);
         let mut m = zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             TranslateMessage(&m);

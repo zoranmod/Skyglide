@@ -5,6 +5,7 @@ pub mod text;
 use crate::{
     app::{Action, App, Command, InputStatus},
     config::Settings,
+    name_field::Edit,
     ui::{self, anim, Panel},
 };
 use ffi::*;
@@ -173,7 +174,7 @@ impl Host {
                 self.app
                     .set_input(input::status(allowed, self.tap.is_some()));
             }
-        } else if self.last_check.is_some() {
+        } else if self.last_check.is_some() || self.app.input != InputStatus::Idle {
             self.app.set_input(InputStatus::Idle);
             self.tap = None;
             self.last_check = None
@@ -313,6 +314,8 @@ fn dispatch(_: Kind, e: Ev) {
             Ev::MouseDown(x, y) => {
                 if !f.panel.inside(x, y) {
                     h.close()
+                } else if f.panel.name_click(&mut h.app, x, y) {
+                    h.tick()
                 } else {
                     f.panel.pressed = f.panel.hit(x, y)
                 }
@@ -335,6 +338,31 @@ fn dispatch(_: Kind, e: Ev) {
             Ev::ResignKey => {
                 h.lost = Some(Instant::now());
                 h.close()
+            }
+            Ev::Key(k) if h.app.editing_name() => {
+                let edit = match k.code {
+                    53 => {
+                        h.click(Action::Cancel);
+                        return;
+                    }
+                    36 | 76 => {
+                        h.click(Action::SaveName);
+                        return;
+                    }
+                    0 if k.cmd => Edit::All,
+                    115 => Edit::Start,
+                    119 => Edit::End,
+                    123 if k.cmd => Edit::Start,
+                    124 if k.cmd => Edit::End,
+                    123 => Edit::Left,
+                    124 => Edit::Right,
+                    51 => Edit::Backspace,
+                    117 => Edit::Delete,
+                    _ if !k.cmd && !k.ctrl => Edit::Type(&k.chars),
+                    _ => return,
+                };
+                h.app.edit_name(edit, k.shift);
+                h.tick();
             }
             Ev::Key(k) => match k.code {
                 53 => {

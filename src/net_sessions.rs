@@ -77,6 +77,27 @@ fn no_input_session_after_one_side_declines() {
     assert!(matches!(next(&rb), Event::Down(..)));
 }
 #[test]
+fn reconnect_shares_our_name_but_never_a_local_nickname_for_the_other_device() {
+    let mut a = Settings::new("PC").unwrap();
+    let mut b = Settings::new("Mac").unwrap();
+    trust(&mut a, &mut b);
+    a.row[0].rename("Radni PC");
+    a.row[1].rename("My Mac");
+    b.row[0].rename("MacBook");
+    let (ra, rb) = session(&a, &b, false);
+    let Event::Online(la) = next(&ra) else {
+        panic!()
+    };
+    let Event::Online(lb) = next(&rb) else {
+        panic!()
+    };
+    assert_eq!(la.peer.label(), "MacBook");
+    assert_eq!(lb.peer.label(), "Radni PC");
+    assert!(lb.peer.alias.is_none());
+    assert_eq!(a.row[1].label(), "My Mac");
+    assert_eq!(lb.peer.id, a.me);
+}
+#[test]
 fn two_approvals_reconnect_send_input_and_release() {
     let mut a = Settings::new("PC").unwrap();
     let mut b = Settings::new("Mac").unwrap();

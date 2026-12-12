@@ -5,6 +5,7 @@ mod draw;
 mod engine;
 mod glass;
 mod keys;
+mod name_field;
 mod net;
 mod text;
 mod ui;

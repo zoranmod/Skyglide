@@ -59,6 +59,7 @@ pub enum Event {
 
 #[derive(Default)]
 struct Policy {
+    local_name: String,
     known: Vec<Id>,
     pairing: Option<Instant>,
     busy: HashSet<Tag>,
@@ -82,6 +83,7 @@ pub struct Access(Arc<Mutex<Policy>>);
 impl Access {
     pub fn update(&self, c: &Settings, until: Option<Instant>) {
         let mut a = self.0.lock().unwrap();
+        a.local_name = c.local().label().to_owned();
         a.known = c
             .row
             .iter()
@@ -361,19 +363,19 @@ fn connect(
         return Err("unknown peer".into());
     }
     *peer_id = Some(id);
-    let known = h.policy().known.contains(&id);
+    let (known, my_name) = {
+        let policy = h.policy();
+        (policy.known.contains(&id), policy.local_name.clone())
+    };
     let mut buf = [0; LIMIT];
-    send(
-        s,
-        &key,
-        &serde_json::to_vec(&(&h.me.name, h.me.mac, known))?,
-    )?;
+    send(s, &key, &serde_json::to_vec(&(my_name, h.me.mac, known))?)?;
     let n = receive(s, &key, &mut buf)?;
     let (name, mac, trusted): (String, bool, bool) = serde_json::from_slice(&buf[..n])?;
     let peer = Peer {
         id,
         name: config::clean(&name),
         mac,
+        alias: None,
     };
     if !known || !trusted {
         {

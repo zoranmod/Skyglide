@@ -2,7 +2,7 @@
 
 Share a mouse between Windows PCs and Macs on a private local network. Turn **Keyboard follows mouse** on when you want to type on the other computer too.
 
-**0.1.0 · development preview.** The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
+**0.1.1 · development preview.** [Download the Windows and Mac builds](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.1). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
 
 ## Set up
 
@@ -16,10 +16,16 @@ Pair each additional computer directly with the computers whose mouse you want t
 
 To remove a computer, click **Settings**, then the × next to its name and **Remove**. Removing it on either side prevents reconnecting. Clear the old entry on the other side too before pairing again.
 
+## Rename a computer
+
+In **Settings**, click a name or the pencil next to it. Type a name and press Enter or **Save**. Use **Reset** to restore the original name. Esc cancels.
+
+Your own SkyGlide name is shared with paired computers on reconnect. Saving a new name briefly reconnects them. Names you give other computers stay local and take priority over names they share. System hostnames and pairing keys stay unchanged. Use 0.1.1 or newer on both sides for name updates.
+
 ## Platform notes
 
-- **Windows** — Run the portable executable as a normal user. If Windows asks, allow your private network only. Elevated windows and the secure desktop are outside the scope of this preview.
-- **macOS** — Put SkyGlide.app in Applications. Allow Local Network and Accessibility, plus Input Monitoring if requested. Click the permissions row in the panel if needed. The Mac uses an opaque background. Screen Recording is never requested. The test bundle uses an ad hoc signature by default and is not notarized.
+- **Windows** — Run the portable executable as a normal user. Opening it again brings back the panel. If the icon is hidden, open the arrow by the clock and drag SkyGlide onto the taskbar. If Windows asks, allow your private network only. Elevated windows and the secure desktop are outside the scope of this preview.
+- **macOS** — Put SkyGlide.app in Applications. Allow Local Network and Accessibility, plus Input Monitoring if requested. Click the permission row to open the relevant pane under System Settings → Privacy & Security. If the app is missing, add it using **+**. Quit and reopen SkyGlide if requested. The Mac uses an opaque background. Screen Recording is never requested. The test bundle uses an ad hoc signature by default and is not notarized.
 - **Keys** — The destination layout determines the characters. Windows Ctrl corresponds to Mac Command. Media keys and trackpad gestures are outside the current scope.
 - **Network** — The two machines must be able to discover each other over local IPv4. SkyGlide uses UDP and TCP port 47919. Guest Wi-Fi, client isolation and firewalls can prevent pairing. No cloud service or Skyshot installation is required.
 

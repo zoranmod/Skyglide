@@ -1,6 +1,7 @@
 use crate::{
     config::{Id, Settings, MAX},
     engine::{Effect, Engine, Input, Msg, Point, Role, Route, Screens},
+    name_field::{Edit, NameField},
     net::{self, Access, Event, Link, Review},
     platform,
 };
@@ -16,6 +17,7 @@ pub enum Page {
     Settings,
     Pair,
     Forget(Id),
+    Rename(Id),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InputStatus {
@@ -44,6 +46,9 @@ pub enum Action {
     Cancel,
     Theme(u8),
     Shift(Id, bool),
+    Rename(Id),
+    SaveName,
+    ResetName,
     Forget(Id),
     Remove,
     #[cfg(any(target_os = "macos", test))]
@@ -74,6 +79,7 @@ pub struct App {
     access: Option<Access>,
     pairing: Option<Pairing>,
     pub page: Page,
+    pub name: NameField,
     pub open: bool,
     pub dirty: bool,
     pub warning: Option<&'static str>,
@@ -104,6 +110,7 @@ impl App {
             links: HashMap::new(),
             pairing: None,
             page: Page::Home,
+            name: NameField::default(),
             open: false,
             dirty: true,
             warning: None,
@@ -139,7 +146,7 @@ impl App {
                 .row
                 .iter()
                 .find(|p| p.id == id)
-                .map_or("computer", |p| p.name.as_str());
+                .map_or("computer", |p| p.label());
             let role = match self.engine.role {
                 Role::Receiver => "Controlled by",
                 Role::Sender => "On",
@@ -203,6 +210,17 @@ impl App {
             self.cancel_pair()
         }
         self.page = Page::Home;
+        self.name = NameField::default();
+    }
+    pub fn editing_name(&self) -> bool {
+        self.open && matches!(self.page, Page::Rename(_))
+    }
+    pub fn edit_name(&mut self, key: Edit<'_>, shift: bool) {
+        if self.editing_name() {
+            self.name.edit(key, shift);
+            self.warning = None;
+            self.dirty = true;
+        }
     }
     pub fn click(&mut self, a: Action, cursor: Point) -> Command {
         self.dirty = true;
@@ -229,7 +247,8 @@ impl App {
             }
             Action::Settings => self.page = Page::Settings,
             Action::Back | Action::Cancel => {
-                if matches!(self.page, Page::Forget(_)) {
+                if matches!(self.page, Page::Forget(_) | Page::Rename(_)) {
+                    self.name = NameField::default();
                     self.page = Page::Settings
                 } else {
                     self.cancel_pair()
@@ -249,6 +268,40 @@ impl App {
                     if next < cfg.row.len() {
                         cfg.row.swap(idx, next);
                         self.save(cfg);
+                    }
+                }
+            }
+            Action::Rename(id) if self.page == Page::Settings => {
+                if let Some(peer) = cfg.row.iter().find(|p| p.id == id) {
+                    self.name = NameField::new(peer.label());
+                    self.page = Page::Rename(id);
+                }
+            }
+            Action::SaveName | Action::ResetName => {
+                if let Page::Rename(id) = self.page {
+                    let value = if a == Action::ResetName {
+                        ""
+                    } else {
+                        self.name.text.trim()
+                    };
+                    if a == Action::SaveName && value.is_empty() {
+                        self.warning = Some("Enter a name or choose Reset.");
+                        return Command::None;
+                    }
+                    if let Some(peer) = cfg.row.iter_mut().find(|p| p.id == id) {
+                        peer.rename(value);
+                        let announce = id == cfg.me && peer.label() != self.cfg.local().label();
+                        if self.save(cfg) {
+                            if announce {
+                                // Reuse the authenticated hello for backwards compatibility.
+                                // The next discovery cycle reconnects without a new pairing.
+                                self.stop();
+                                self.links.clear();
+                                self.refresh();
+                            }
+                            self.name = NameField::default();
+                            self.page = Page::Settings;
+                        }
                     }
                 }
             }
@@ -339,6 +392,17 @@ impl App {
                     }
                     self.cancel_pair();
                     self.page = Page::Settings;
+                }
+                // A name learned over the authenticated connection never
+                // overwrites a nickname the user set on this computer.
+                if let Some(p) = self.cfg.row.iter().find(|p| p.id == id) {
+                    if p.name != link.peer.name || p.mac != link.peer.mac {
+                        let mut cfg = self.cfg.clone();
+                        let updated = cfg.row.iter_mut().find(|p| p.id == id).unwrap();
+                        updated.name.clone_from(&link.peer.name);
+                        updated.mac = link.peer.mac;
+                        self.save(cfg);
+                    }
                 }
                 if self.engine.peer == Some(id) {
                     self.stop()

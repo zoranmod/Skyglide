@@ -58,6 +58,7 @@ pub enum Icon {
     Remove,
     Tick,
     Shield,
+    Pencil,
 }
 pub fn icon(p: &mut PixmapMut, i: Icon, cx: f32, cy: f32, z: f32, rgb: u32) {
     let mut b = PathBuilder::new();
@@ -147,6 +148,17 @@ pub fn icon(p: &mut PixmapMut, i: Icon, cx: f32, cy: f32, z: f32, rgb: u32) {
         Icon::Tick => {
             line(&mut b, 3., 10., 8., 15.);
             b.line_to(17., 5.)
+        }
+        Icon::Pencil => {
+            b.move_to(3., 17.);
+            b.line_to(4., 12.6);
+            b.line_to(13.6, 3.);
+            b.quad_to(14.8, 1.8, 16., 3.);
+            b.line_to(17., 4.);
+            b.quad_to(18.2, 5.2, 17., 6.4);
+            b.line_to(7.4, 16.);
+            b.close();
+            line(&mut b, 12., 4.6, 15.4, 8.);
         }
         Icon::Shield => {
             b.move_to(10., 1.);

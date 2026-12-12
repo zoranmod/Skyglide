@@ -2,6 +2,22 @@
 use super::*;
 use crate::app::Page;
 #[test]
+fn tray_registration_recovers_when_explorer_loses_or_keeps_the_icon() {
+    for (first, fallback) in [(NIM_ADD, NIM_MODIFY), (NIM_MODIFY, NIM_ADD)] {
+        let mut calls = Vec::new();
+        assert!(register_tray(first, |op| {
+            calls.push(op);
+            op == fallback
+        }));
+        assert_eq!(calls, [first, fallback]);
+        assert!(!register_tray(first, |_| false));
+        assert!(register_tray(first, |op| {
+            assert_eq!(op, first);
+            true
+        }));
+    }
+}
+#[test]
 fn hidden_window_panel() {
     unsafe {
         let class = wide("SkyGlide.QA");
@@ -49,6 +65,7 @@ fn hidden_window_panel() {
         let mut host = Host {
             hwnd,
             tip: app.tip(),
+            tray_retry: None,
             app,
             fly,
             hooks: None,
@@ -81,6 +98,16 @@ fn hidden_window_panel() {
         SendMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE as usize, 0);
         assert_eq!(with_host(|h| h.app.page), Some(Page::Home));
         with_host(|h| h.click(Action::Settings));
+        assert_eq!(with_host(|h| h.app.page), Some(Page::Settings));
+        with_host(|h| h.click(Action::Rename(h.app.cfg.me)));
+        for ch in "Moj PC".encode_utf16() {
+            SendMessageW(hwnd, WM_CHAR, ch as usize, 0);
+        }
+        SendMessageW(hwnd, WM_KEYDOWN, VK_RETURN as usize, 0);
+        assert_eq!(
+            with_host(|h| h.app.cfg.local().label().to_owned()).as_deref(),
+            Some("Moj PC")
+        );
         assert_eq!(with_host(|h| h.app.page), Some(Page::Settings));
         assert_eq!(IsWindowVisible(hwnd), 0);
         HOST.with(|v| v.borrow_mut().take());

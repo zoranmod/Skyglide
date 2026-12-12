@@ -15,6 +15,17 @@ pub struct Peer {
     pub id: Id,
     pub name: String,
     pub mac: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+}
+
+impl Peer {
+    pub fn label(&self) -> &str {
+        self.alias.as_deref().unwrap_or(&self.name)
+    }
+    pub fn rename(&mut self, value: &str) {
+        self.alias = (!value.trim().is_empty() && value.trim() != self.name).then(|| clean(value));
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -36,11 +47,15 @@ pub fn dir() -> PathBuf {
     path.join("SkyGlide")
 }
 
+pub const NAME_LIMIT: usize = 32;
+pub fn name_char(c: char) -> bool {
+    c.is_alphanumeric() || " -._()'’".contains(c)
+}
 pub fn clean(name: &str) -> String {
     let s: String = name
         .chars()
-        .filter(|c| c.is_alphanumeric() || " -._()".contains(*c))
-        .take(32)
+        .filter(|c| name_char(*c))
+        .take(NAME_LIMIT)
         .collect();
     let s = s.trim();
     if s.is_empty() {
@@ -64,6 +79,7 @@ impl Settings {
             id: me,
             name: clean(name),
             mac: cfg!(target_os = "macos"),
+            alias: None,
         };
         Ok(Self {
             me,
@@ -99,6 +115,11 @@ impl Settings {
             return Err(invalid());
         }
         for p in &mut cfg.row {
+            p.alias = p
+                .alias
+                .take()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| clean(&s));
             if p.id == cfg.me {
                 p.name = clean(name);
                 p.mac = cfg!(target_os = "macos")

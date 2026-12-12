@@ -6,6 +6,7 @@ use crate::{
     draw::*,
     engine::Role,
     glass,
+    name_field::NameField,
     text::{self, Font},
 };
 use anim::Glide;
@@ -34,6 +35,21 @@ enum Part {
     Fill(Rect, u32, u8),
     Toggle(f32, bool),
     Dot(f32, bool),
+    Name(f32, NameField),
+}
+
+// Keep the insertion point visible at every DPI, including wide Unicode labels.
+fn visible_name(field: &NameField, scale: f32) -> (usize, usize) {
+    let mut start = 0;
+    let mut end = field.text.len();
+    let fits = |s: &str| text::measure(s, Font::Body, scale).0 as f32 <= 244. * scale;
+    while start < field.caret && !fits(&field.text[start..field.caret]) {
+        start += field.text[start..].chars().next().unwrap().len_utf8();
+    }
+    while end > field.caret && !fits(&field.text[start..end]) {
+        end -= field.text[..end].chars().next_back().unwrap().len_utf8();
+    }
+    (start, end)
 }
 impl Scene {
     fn text(&mut self, x: f32, cy: f32, max: f32, s: impl Into<String>, font: Font, c: u32) {
@@ -96,19 +112,27 @@ impl Scene {
             Page::Settings => ("Settings", "Arrange computers from left to right"),
             Page::Pair => ("Pair a computer", "Private network · SkyGlide"),
             Page::Forget(_) => ("Remove computer", "End access in both directions"),
+            Page::Rename(id) => (
+                "Rename computer",
+                if id == cfg.me {
+                    "Visible to paired computers"
+                } else {
+                    "Only on this computer"
+                },
+            ),
         };
         v.text(64., 28., 236., header.0, Font::Title, ink());
         v.text(64., 48., 236., header.1, Font::Small, muted());
         let mut y = 64.;
         let paired = cfg.row.len() > 1;
-        let (warn_text, action): (_, Option<Action>) = if app.network_failed {
+        let (warn_text, action): (_, Option<Action>) = if matches!(app.page, Page::Rename(_)) {
+            (app.warning, None)
+        } else if app.network_failed {
             (Some("Network unavailable. Check port 47919."), None)
         } else {
             match app.input {
                 InputStatus::Idle | InputStatus::Ready => (app.warning, None),
-                InputStatus::Unavailable => {
-                    (Some("Input unavailable. Quit and reopen SkyGlide."), None)
-                }
+                InputStatus::Unavailable => (Some("Input unavailable. Reopen SkyGlide."), None),
                 #[cfg(any(target_os = "macos", test))]
                 InputStatus::Needs(p) => {
                     use crate::app::Permission;
@@ -193,7 +217,7 @@ impl Scene {
                         64.,
                         y + 18.,
                         176.,
-                        &p.name,
+                        p.label(),
                         Font::Strong,
                         if online { ink() } else { muted() },
                     );
@@ -266,7 +290,9 @@ impl Scene {
                         if p.mac { Icon::Laptop } else { Icon::Display },
                         muted(),
                     );
-                    v.text(49., y + 22., 145., &p.name, Font::Strong, ink());
+                    v.text(49., y + 22., 116., p.label(), Font::Strong, ink());
+                    v.slots.push((Rename(p.id), [X + 2., y + 4., 181., 36.]));
+                    v.symbol(181., y + 22., Icon::Pencil, muted());
                     if i > 0 {
                         v.button(
                             [198., y + 6., 32., 32.],
@@ -422,10 +448,34 @@ impl Scene {
                     y += 132.;
                 }
             }
+            Page::Rename(id) => {
+                v.parts.push(Card(y, 108.));
+                v.text(26., y + 19., 196., "Display name", Font::Strong, ink());
+                v.text(
+                    255.,
+                    y + 19.,
+                    43.,
+                    format!("{}/32", app.name.text.chars().count()),
+                    Font::Small,
+                    muted(),
+                );
+                v.parts.push(Name(y + 53., app.name.clone()));
+                if let Some(p) = cfg.row.iter().find(|p| p.id == id) {
+                    v.text(
+                        26.,
+                        y + 88.,
+                        267.,
+                        format!("Original name · {}", p.name),
+                        Font::Small,
+                        muted(),
+                    );
+                }
+                y += 108.;
+            }
             Page::Forget(id) => {
                 v.parts.push(Card(y, 92.));
                 if let Some(p) = cfg.row.iter().find(|p| p.id == id) {
-                    v.text(24., y + 21., 268., &p.name, Font::Strong, ink())
+                    v.text(24., y + 21., 268., p.label(), Font::Strong, ink())
                 }
                 v.text(
                     24.,
@@ -474,6 +524,17 @@ impl Scene {
                         true,
                     )
                 }
+            }
+            Page::Rename(_) => {
+                v.button([16., f, 78., 32.], Cancel, "Cancel", None, false);
+                v.button([105., f, 74., 32.], ResetName, "Reset", None, false);
+                v.button(
+                    [212., f, 92., 32.],
+                    SaveName,
+                    "Save",
+                    Some(Icon::Tick),
+                    true,
+                );
             }
             Page::Forget(_) => {
                 v.button([16., f, 94., 32.], Cancel, "Cancel", None, false);
@@ -559,6 +620,38 @@ impl Panel {
             .iter()
             .find(|(_, [x, y, w, h])| u >= *x && u < x + w && v >= *y && v < y + h)
             .map(|p| p.0)
+    }
+    pub fn name_click(&self, app: &mut App, x: i32, y: i32) -> bool {
+        if !app.editing_name() {
+            return false;
+        }
+        let u = x as f32 / self.scale - M;
+        let v = y as f32 / self.scale - M;
+        if !(24.0..296.).contains(&u)
+            || !self
+                .scene
+                .parts
+                .iter()
+                .any(|part| matches!(part, Part::Name(cy, _) if (v-cy).abs() < 18.))
+        {
+            return false;
+        }
+        let (start, end) = visible_name(&app.name, self.scale);
+        let distance = (u - 36.) * self.scale;
+        let at = app.name.text[start..end]
+            .char_indices()
+            .map(|(i, _)| start + i)
+            .chain(std::iter::once(end))
+            .min_by_key(|i| {
+                (text::measure(&app.name.text[start..*i], Font::Body, self.scale).0 as f32
+                    - distance)
+                    .abs()
+                    .round() as u32
+            })
+            .unwrap();
+        app.name.position(at, false);
+        app.dirty = true;
+        true
     }
     pub fn point(&mut self, to: Option<Action>) -> bool {
         if self.hover == to {
@@ -718,7 +811,7 @@ impl Panel {
         }
         let [x, y, r, t] = self.hover_box.map(|v| v.val());
         let danger = matches!(self.hover, Some(Quit | Forget(_) | Remove));
-        let filled = matches!(self.hover, Some(Agree | Back))
+        let filled = matches!(self.hover, Some(Agree | Back | SaveName))
             || matches!(self.hover,Some(Theme(n))if n==theme());
         if !filled {
             hover_tile(
@@ -798,6 +891,64 @@ impl Panel {
                     if on { 0x34c759 } else { 0x8e8e93 },
                     255,
                 ),
+                Part::Name(y, ref field) => {
+                    let cy = u(y + rise(y));
+                    let (start, end) = visible_name(field, s);
+                    let label = &field.text[start..end];
+                    let px = |i: usize| {
+                        u(36.)
+                            + text::measure(&field.text[start..i.clamp(start, end)], Font::Body, s)
+                                .0 as f32
+                    };
+                    let (a, b) = (px(field.anchor), px(field.caret));
+                    fill_rrect(
+                        &mut p,
+                        u(24.),
+                        cy - 18. * s,
+                        272. * s,
+                        36. * s,
+                        7. * s,
+                        solid_rgb(),
+                        240,
+                    );
+                    stroke_rrect(
+                        &mut p,
+                        u(24.),
+                        cy - 18. * s,
+                        272. * s,
+                        36. * s,
+                        7. * s,
+                        1.5 * s,
+                        ACCENT,
+                        255,
+                    );
+                    if a != b {
+                        fill_rect(
+                            &mut p,
+                            a.min(b),
+                            cy - 10. * s,
+                            (b - a).abs(),
+                            20. * s,
+                            ACCENT,
+                            70,
+                        );
+                    } else {
+                        fill_rect(&mut p, b, cy - 9. * s, s.max(1.), 18. * s, tool_ink(), 255);
+                    }
+                    let height = text::measure("Ag", Font::Body, s).1 as f32;
+                    text::draw(
+                        p.data_mut(),
+                        w,
+                        h,
+                        u(36.) as i32,
+                        (cy - height / 2.).round() as i32,
+                        label,
+                        Font::Body,
+                        ink(),
+                        255,
+                        s,
+                    );
+                }
                 Part::Text(x, y, max, ref value, f, c) => {
                     let mut label = value.clone();
                     if text::measure(value, f, s).0 as f32 > max * s {

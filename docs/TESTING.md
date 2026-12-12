@@ -12,5 +12,8 @@ Use two unlocked computers with local input available. Leave applications contai
 - [ ] Disconnect the network with Shift or a mouse button held in a safe test window. Confirm release on both sides, automatic local return and clean reconnection after sleep.
 - [ ] Remove a device. Reopen both applications and verify there is no automatic trust.
 - [ ] Check left-click toggle, all three themes, tab traversal, reduced motion, the local tray indicator and Quit. Repeat with Skyshot also running.
+- [ ] On Mac, deny Accessibility once, then click its row and grant it in System Settings. Confirm the panel updates. Check Input Monitoring only if shown. A network error should never open a permission pane.
+- [ ] Rename this computer, verify the other computer sees its new name on reconnect and confirm the pair survives restarting both apps. Set a local nickname for the other computer and test Reset and Esc.
+- [ ] On Windows, reopen the EXE with the tray icon hidden. Check the panel appears and the tray icon returns after Explorer restarts.
 
 The automated tests exercise a loopback connection and a simulated desktop. They cannot establish cross-machine latency, system permission behaviour or physical cursor movement.
