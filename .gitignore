@@ -3,6 +3,8 @@
 /dist/
 
 # Local configuration and signing material
+/.signing/
+*.dpapi
 .env
 .env.*
 !.env.example

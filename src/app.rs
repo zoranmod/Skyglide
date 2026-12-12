@@ -4,6 +4,7 @@ use crate::{
     name_field::{Edit, NameField},
     net::{self, Access, Event, Link, Review},
     platform,
+    update::{Step, Updater},
 };
 use std::{
     collections::HashMap,
@@ -49,6 +50,7 @@ pub enum Action {
     Rename(Id),
     SaveName,
     ResetName,
+    Update(Step),
     Forget(Id),
     Remove,
     #[cfg(any(target_os = "macos", test))]
@@ -80,6 +82,7 @@ pub struct App {
     pairing: Option<Pairing>,
     pub page: Page,
     pub name: NameField,
+    pub updater: Updater,
     pub open: bool,
     pub dirty: bool,
     pub warning: Option<&'static str>,
@@ -111,6 +114,7 @@ impl App {
             pairing: None,
             page: Page::Home,
             name: NameField::default(),
+            updater: Updater::default(),
             open: false,
             dirty: true,
             warning: None,
@@ -246,6 +250,14 @@ impl App {
                 self.save(cfg);
             }
             Action::Settings => self.page = Page::Settings,
+            Action::Update(step)
+                if self.open && self.page == Page::Settings && self.access.is_some() =>
+            {
+                if self.updater.click(step) {
+                    self.stop();
+                    return Command::Quit;
+                }
+            }
             Action::Back | Action::Cancel => {
                 if matches!(self.page, Page::Forget(_) | Page::Rename(_)) {
                     self.name = NameField::default();
@@ -459,6 +471,7 @@ impl App {
         }
     }
     pub fn tick(&mut self) {
+        self.dirty |= self.updater.poll();
         let now = Instant::now();
         let old = self.engine.role;
         self.engine.tick(now);

@@ -9,6 +9,7 @@ mod name_field;
 mod net;
 mod text;
 mod ui;
+mod update;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
@@ -35,7 +36,18 @@ fn run() -> std::io::Result<()> {
         .create(true)
         .truncate(false)
         .open(config::dir().join("running.lock"))?;
-    if lock.try_lock().is_err() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--after-update")
+    {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while lock.try_lock().is_err() {
+            if std::time::Instant::now() >= until {
+                return Err(std::io::Error::other("Quit SkyGlide and open it again."));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    } else if lock.try_lock().is_err() {
         platform::activate_existing();
         return Ok(());
     }

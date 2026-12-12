@@ -401,7 +401,10 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
         let _: () = msg_send![&*button,setTarget:&*target];
         let _: () = msg_send![&*button,setAction:sel!(statusClicked:)];
         let _: isize = msg_send![&*button,sendActionOn:(1usize<<2)|(1<<4)];
-        let first = cfg.row.len() == 1;
+        let first = cfg.row.len() == 1
+            || std::env::args_os()
+                .nth(1)
+                .is_some_and(|s| s == "--after-update");
         let app = App::new(cfg, input::screens(), true);
         let timer = schedule(&target, 0.075, sel!(check:));
         let mut h = Host {

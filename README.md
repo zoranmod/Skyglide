@@ -22,6 +22,15 @@ In **Settings**, click a name or the pencil next to it. Type a name and press En
 
 Your own SkyGlide name is shared with paired computers on reconnect. Saving a new name briefly reconnects them. Names you give other computers stay local and take priority over names they share. System hostnames and pairing keys stay unchanged. Use 0.1.1 or newer on both sides for name updates.
 
+## Updates and local data
+
+Open **Settings → Check for updates**. When a newer version is offered, choose **Download**, then **Install and restart**. Checks are manual. Version 0.x can receive newer numeric 0.x previews. SkyGlide downloads its own platform package from GitHub over HTTPS and verifies the signed file name, length and SHA-256 with the embedded Ed25519 public key. Updates keep a `.previous` copy next to the app and require write access to that folder. macOS permissions may need to be granted again after replacing an ad hoc signed app.
+
+Your display names, preferences, device keys and pairings live in a single per-user file. Keep it private and separate from the application. Do not share it in bug reports or copy it to another computer.
+
+- Windows — `%APPDATA%\SkyGlide\devices.v1`
+- macOS — `~/Library/Application Support/SkyGlide/devices.v1`
+
 ## Platform notes
 
 - **Windows** — Run the portable executable as a normal user. Opening it again brings back the panel. If the icon is hidden, open the arrow by the clock and drag SkyGlide onto the taskbar. If Windows asks, allow your private network only. Elevated windows and the secure desktop are outside the scope of this preview.
@@ -47,6 +56,8 @@ cargo build --release --locked
 The Windows binary is `target/release/skyglide.exe`. For the Mac app and ZIP, run `sh mac/bundle.sh` on a Mac. For a universal package install both Apple Darwin targets with rustup and add `--universal`.
 
 The optional `cargo test preview -- --ignored` renders sample panels under `target/previews`. The test fixtures use fictional computers. See [hardware checks](docs/TESTING.md).
+
+Maintainers can follow the [signed update instructions](docs/UPDATES.md) to publish a compatible release.
 
 ## License
 

@@ -350,6 +350,22 @@ impl Scene {
                     )
                 }
                 y += 50.;
+                y += 10.;
+                v.parts.push(Card(y, 40.));
+                let (caption, step) = app.updater.button();
+                if let Some(step) = step {
+                    v.button(
+                        [X + 2., y + 2., WIDTH - 4., 36.],
+                        Update(step),
+                        &caption,
+                        Some(Icon::Update),
+                        step != crate::update::Step::Check,
+                    );
+                } else {
+                    v.symbol(32., y + 20., Icon::Update, muted());
+                    v.text(51., y + 20., 246., caption, Font::Body, muted());
+                }
+                y += 40.;
                 v.text(
                     22.,
                     y + 24.,
@@ -811,8 +827,15 @@ impl Panel {
         }
         let [x, y, r, t] = self.hover_box.map(|v| v.val());
         let danger = matches!(self.hover, Some(Quit | Forget(_) | Remove));
-        let filled = matches!(self.hover, Some(Agree | Back | SaveName))
-            || matches!(self.hover,Some(Theme(n))if n==theme());
+        let filled = matches!(
+            self.hover,
+            Some(
+                Agree
+                    | Back
+                    | SaveName
+                    | Update(crate::update::Step::Install | crate::update::Step::Download)
+            )
+        ) || matches!(self.hover,Some(Theme(n))if n==theme());
         if !filled {
             hover_tile(
                 &mut p,
