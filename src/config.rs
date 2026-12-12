@@ -1,0 +1,177 @@
+//! Per-user data. Neither keys nor preferences are shared with other Sky applications.
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{self, Write},
+    path::PathBuf,
+};
+
+pub type Id = [u8; 32];
+pub const MAX: usize = 6;
+pub const SUITE: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Peer {
+    pub id: Id,
+    pub name: String,
+    pub mac: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Settings {
+    pub private: Id,
+    pub me: Id,
+    pub row: Vec<Peer>,
+    pub auto: bool,
+    pub keyboard: bool,
+    pub theme: u8,
+}
+
+pub fn dir() -> PathBuf {
+    #[cfg(windows)]
+    let path = PathBuf::from(std::env::var_os("APPDATA").expect("Missing AppData"));
+    #[cfg(target_os = "macos")]
+    let path = PathBuf::from(std::env::var_os("HOME").expect("Missing home"))
+        .join("Library/Application Support");
+    path.join("SkyGlide")
+}
+
+pub fn clean(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || " -._()".contains(*c))
+        .take(32)
+        .collect();
+    let s = s.trim();
+    if s.is_empty() {
+        "Computer".to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+fn invalid() -> io::Error {
+    io::ErrorKind::InvalidData.into()
+}
+
+impl Settings {
+    pub fn new(name: &str) -> io::Result<Self> {
+        let kp = snow::Builder::new(SUITE.parse().map_err(|_| invalid())?)
+            .generate_keypair()
+            .map_err(|_| invalid())?;
+        let me: Id = kp.public.try_into().map_err(|_| invalid())?;
+        let local = Peer {
+            id: me,
+            name: clean(name),
+            mac: cfg!(target_os = "macos"),
+        };
+        Ok(Self {
+            me,
+            private: kp.private.try_into().map_err(|_| invalid())?,
+            row: vec![local],
+            auto: true,
+            keyboard: false,
+            theme: 1,
+        })
+    }
+    pub fn local(&self) -> &Peer {
+        self.row.iter().find(|p| p.id == self.me).unwrap()
+    }
+    pub fn load(name: &str) -> io::Result<Self> {
+        let path = dir().join("devices.v1");
+        let mut cfg: Self = match fs::read(path) {
+            Ok(data) => {
+                #[cfg(windows)]
+                let data = protect(&data, false)?;
+                serde_json::from_slice(&data)?
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::new(name)?,
+            Err(e) => return Err(e),
+        };
+        if cfg.row.len() > MAX
+            || !cfg.row.iter().any(|p| p.id == cfg.me)
+            || cfg
+                .row
+                .iter()
+                .enumerate()
+                .any(|(i, p)| cfg.row[..i].iter().any(|r| r.id == p.id))
+        {
+            return Err(invalid());
+        }
+        for p in &mut cfg.row {
+            if p.id == cfg.me {
+                p.name = clean(name);
+                p.mac = cfg!(target_os = "macos")
+            }
+        }
+        cfg.theme = cfg.theme.min(2);
+        cfg.save()?;
+        Ok(cfg)
+    }
+    pub fn save(&self) -> io::Result<()> {
+        let data = serde_json::to_vec(self)?;
+        #[cfg(windows)]
+        let data = protect(&data, true)?;
+        let d = dir();
+        fs::create_dir_all(&d)?;
+        let tmp = d.join("devices.v1.new");
+        let mut opts = fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            fs::set_permissions(&d, fs::Permissions::from_mode(0o700))?;
+            opts.mode(0o600);
+        }
+        if tmp.exists() {
+            fs::remove_file(&tmp)?;
+        }
+        let mut f = opts.create_new(true).write(true).open(&tmp)?;
+        f.write_all(&data)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(tmp, d.join("devices.v1"))
+    }
+}
+
+#[cfg(windows)]
+fn protect(bytes: &[u8], seal: bool) -> io::Result<Vec<u8>> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
+    unsafe {
+        let input = CRYPT_INTEGER_BLOB {
+            cbData: bytes.len().try_into().map_err(|_| invalid())?,
+            pbData: bytes.as_ptr().cast_mut(),
+        };
+        let mut out = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: null_mut(),
+        };
+        let ok = if seal {
+            CryptProtectData(
+                &input,
+                null(),
+                null(),
+                null(),
+                null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+        } else {
+            CryptUnprotectData(
+                &input,
+                null_mut(),
+                null(),
+                null(),
+                null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+        };
+        if ok == 0 || out.pbData.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        LocalFree(out.pbData.cast());
+        Ok(v)
+    }
+}

@@ -1,0 +1,49 @@
+name: Desktop builds
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Test and build the universal application
+        run: |
+          cargo test --locked
+          sh mac/bundle.sh --universal
+          lipo -verify_arch arm64 x86_64 target/SkyGlide.app/Contents/MacOS/SkyGlide
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SkyGlide-macOS
+          path: target/SkyGlide-macOS.zip
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SkyGlide-Windows
+          path: |
+            target/release/skyglide.exe
+            LICENSE
+            README.md
+          if-no-files-found: error

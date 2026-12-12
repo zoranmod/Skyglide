@@ -1,0 +1,468 @@
+use crate::{
+    config::{Id, Settings, MAX},
+    engine::{Effect, Engine, Input, Msg, Point, Role, Route, Screens},
+    net::{self, Access, Event, Link, Review},
+    platform,
+};
+use std::{
+    collections::HashMap,
+    sync::mpsc::Receiver,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Page {
+    Home,
+    Settings,
+    Pair,
+    Forget(Id),
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Action {
+    Select(Id),
+    Auto,
+    Keyboard,
+    Settings,
+    Back,
+    Quit,
+    Pair,
+    Agree,
+    Cancel,
+    Theme(u8),
+    Shift(Id, bool),
+    Forget(Id),
+    Remove,
+    Permissions,
+}
+#[derive(Default, Clone, Copy, PartialEq)]
+pub enum Command {
+    #[default]
+    None,
+    Close,
+    Quit,
+    Permissions,
+}
+
+struct Pairing {
+    expires: Instant,
+    review: Option<Review>,
+    approved: bool,
+}
+
+pub struct App {
+    pub cfg: Settings,
+    pub engine: Engine,
+    pub route: Route,
+    links: HashMap<Id, Link>,
+    rx: Option<Receiver<Event>>,
+    access: Option<Access>,
+    pairing: Option<Pairing>,
+    pub page: Page,
+    pub open: bool,
+    pub dirty: bool,
+    pub warning: Option<&'static str>,
+    pub ready: bool,
+    pub network_failed: bool,
+    last_ping: Instant,
+}
+impl App {
+    pub fn new(cfg: Settings, screens: Screens, live: bool) -> Self {
+        let (access, rx) = if live {
+            let (a, b) = net::start(&cfg);
+            (Some(a), Some(b))
+        } else {
+            (None, None)
+        };
+        let route = Route {
+            me: cfg.me,
+            row: vec![cfg.me],
+            auto: cfg.auto,
+            keyboard: cfg.keyboard,
+        };
+        Self {
+            route,
+            cfg,
+            engine: Engine::new(screens),
+            access,
+            rx,
+            links: HashMap::new(),
+            pairing: None,
+            page: Page::Home,
+            open: false,
+            dirty: true,
+            warning: None,
+            network_failed: false,
+            ready: !live,
+            last_ping: Instant::now(),
+        }
+    }
+    pub fn online(&self, id: &Id) -> bool {
+        self.route.row.contains(id)
+    }
+    pub fn needs_input(&self) -> bool {
+        !self.links.is_empty()
+    }
+    pub fn set_ready(&mut self, ready: bool) {
+        if ready != self.ready {
+            self.ready = ready;
+            self.dirty = true;
+            if !ready {
+                self.stop()
+            }
+        }
+    }
+    pub fn tip(&self) -> String {
+        if let Some(id) = self.engine.peer {
+            let name = self
+                .cfg
+                .row
+                .iter()
+                .find(|p| p.id == id)
+                .map_or("computer", |p| p.name.as_str());
+            let role = match self.engine.role {
+                Role::Receiver => "Controlled by",
+                Role::Sender => "On",
+                _ => "Connecting to",
+            };
+            format!("SkyGlide · {role} {name} · Esc twice to return")
+        } else {
+            format!("SkyGlide · {} connected", self.route.row.len() - 1)
+        }
+    }
+    pub fn pair_view(&self) -> (Option<(&str, u32)>, bool) {
+        self.pairing.as_ref().map_or((None, false), |v| {
+            (
+                v.review.as_ref().map(|r| (r.peer.name.as_str(), r.code)),
+                v.approved,
+            )
+        })
+    }
+    fn refresh(&mut self) {
+        self.route.auto = self.cfg.auto;
+        self.route.keyboard = self.cfg.keyboard;
+        self.route.row = self
+            .cfg
+            .row
+            .iter()
+            .map(|p| p.id)
+            .filter(|id| *id == self.cfg.me || self.links.contains_key(id))
+            .collect();
+        if let Some(a) = &self.access {
+            a.update(&self.cfg, self.pairing.as_ref().map(|p| p.expires))
+        }
+        self.dirty = true;
+    }
+    fn save(&mut self, updated: Settings) -> bool {
+        if self.access.is_some() && updated.save().is_err() {
+            self.warning = Some("Could not save settings.");
+            self.dirty = true;
+            return false;
+        }
+        self.cfg = updated;
+        self.refresh();
+        true
+    }
+    fn cancel_pair(&mut self) {
+        self.pairing = None;
+        self.page = Page::Home;
+        self.refresh()
+    }
+    pub fn show(&mut self) {
+        // Input sharing never grants access to local pairing or device settings.
+        if self.engine.active() {
+            self.stop()
+        }
+        self.page = Page::Home;
+        self.open = true;
+        self.dirty = true;
+    }
+    pub fn close(&mut self) {
+        self.open = false;
+        if self.pairing.is_some() {
+            self.cancel_pair()
+        }
+        self.page = Page::Home;
+    }
+    pub fn click(&mut self, a: Action, cursor: Point) -> Command {
+        self.dirty = true;
+        self.warning = None;
+        let now = Instant::now();
+        let mut cfg = self.cfg.clone();
+        match a {
+            Action::Select(id) => {
+                if id != cfg.me && self.ready && self.online(&id) {
+                    self.engine.start(&self.route, id, None, cursor, now);
+                    self.flush();
+                    return Command::Close;
+                } else if id == cfg.me {
+                    return Command::Close;
+                }
+            }
+            Action::Auto => {
+                cfg.auto = !cfg.auto;
+                self.save(cfg);
+            }
+            Action::Keyboard => {
+                cfg.keyboard = !cfg.keyboard;
+                self.save(cfg);
+            }
+            Action::Settings => self.page = Page::Settings,
+            Action::Back | Action::Cancel => {
+                if matches!(self.page, Page::Forget(_)) {
+                    self.page = Page::Settings
+                } else {
+                    self.cancel_pair()
+                }
+            }
+            Action::Theme(t) => {
+                cfg.theme = t.min(2);
+                self.save(cfg);
+            }
+            Action::Shift(id, right) => {
+                if let Some(idx) = cfg.row.iter().position(|p| p.id == id) {
+                    let next = if right {
+                        idx + 1
+                    } else {
+                        idx.saturating_sub(1)
+                    };
+                    if next < cfg.row.len() {
+                        cfg.row.swap(idx, next);
+                        self.save(cfg);
+                    }
+                }
+            }
+            Action::Forget(id) if id != cfg.me => self.page = Page::Forget(id),
+            Action::Remove => {
+                if let Page::Forget(id) = self.page {
+                    if id != cfg.me {
+                        cfg.row.retain(|p| p.id != id);
+                        if self.save(cfg) {
+                            self.links.remove(&id);
+                            self.page = Page::Settings;
+                            self.refresh()
+                        }
+                    }
+                }
+            }
+            Action::Pair if !self.network_failed && cfg.row.len() < MAX => {
+                self.page = Page::Pair;
+                self.pairing = Some(Pairing {
+                    expires: now + Duration::from_secs(100),
+                    review: None,
+                    approved: false,
+                });
+                self.refresh()
+            }
+            Action::Agree => {
+                if let Some(p) = self.pairing.as_mut() {
+                    if let Some(r) = &p.review {
+                        if !p.approved && now < p.expires {
+                            p.approved = r.reply.try_send(true).is_ok()
+                        }
+                    }
+                }
+            }
+            Action::Permissions => return Command::Permissions,
+            Action::Quit => {
+                self.stop();
+                return Command::Quit;
+            }
+            _ => {}
+        }
+        Command::None
+    }
+    fn session(&mut self, e: Event) {
+        let now = Instant::now();
+        match e {
+            Event::Failed => {
+                self.network_failed = true;
+                self.cancel_pair()
+            }
+            Event::Review(r) => {
+                if let Some(p) = self.pairing.as_mut() {
+                    if p.review.is_none() && now < p.expires && self.open {
+                        p.review = Some(r);
+                        self.dirty = true
+                    }
+                }
+            }
+            Event::Online(link) => {
+                let id = link.peer.id;
+                let approved = self.pairing.as_ref().is_some_and(|p| {
+                    p.approved
+                        && now < p.expires
+                        && p.review
+                            .as_ref()
+                            .is_some_and(|r| r.serial == link.serial && r.peer.id == id)
+                });
+                let known = self.cfg.row.iter().any(|p| p.id == id);
+                if (!known && !approved) || id == self.cfg.me {
+                    return;
+                }
+                if approved {
+                    if !known {
+                        if self.cfg.row.len() >= MAX {
+                            return;
+                        }
+                        let mut cfg = self.cfg.clone();
+                        cfg.row.push(link.peer.clone());
+                        if !self.save(cfg) {
+                            self.cancel_pair();
+                            return;
+                        }
+                    }
+                    self.cancel_pair();
+                    self.page = Page::Settings;
+                }
+                if self.engine.peer == Some(id) {
+                    self.stop()
+                }
+                let _ = link.tx.try_send(Msg::Ping);
+                self.links.insert(id, link);
+                self.refresh();
+            }
+            Event::Down(id, serial) => {
+                if self
+                    .pairing
+                    .as_ref()
+                    .and_then(|p| p.review.as_ref())
+                    .is_some_and(|r| r.serial == serial)
+                {
+                    self.cancel_pair();
+                    self.warning = Some("Pairing cancelled. Try again.");
+                }
+                if self.links.get(&id).is_some_and(|s| s.serial == serial) {
+                    self.links.remove(&id);
+                    self.refresh();
+                    if self.engine.peer == Some(id) {
+                        self.stop()
+                    }
+                }
+            }
+            Event::Message(id, serial, m, at) => {
+                if !self.links.get(&id).is_some_and(|s| s.serial == serial) {
+                    return;
+                }
+                if now.saturating_duration_since(at) > Duration::from_millis(800) {
+                    self.links.remove(&id);
+                    self.refresh();
+                    if self.engine.peer == Some(id) {
+                        self.stop()
+                    }
+                    return;
+                }
+                if m == Msg::Ping {
+                    self.engine.heartbeat(id, at);
+                    return;
+                }
+                let old = self.engine.role;
+                self.engine
+                    .network(&self.route, id, m, at, self.ready && !self.open);
+                self.dirty |= old != self.engine.role;
+                self.flush();
+            }
+        }
+    }
+    pub fn tick(&mut self) {
+        let now = Instant::now();
+        let old = self.engine.role;
+        self.engine.tick(now);
+        if self.pairing.as_ref().is_some_and(|p| now >= p.expires) {
+            self.cancel_pair();
+            self.warning = Some("Pairing timed out. Try again.");
+        }
+        let mut more = false;
+        for i in 0..256 {
+            let Some(e) = self.rx.as_ref().and_then(|r| r.try_recv().ok()) else {
+                break;
+            };
+            self.session(e);
+            more = i == 255;
+        }
+        if more {
+            platform::wake()
+        }
+        if !self.links.is_empty()
+            && now.saturating_duration_since(self.last_ping) >= Duration::from_millis(200)
+        {
+            self.last_ping = now;
+            let before = self.links.len();
+            self.links.retain(|_, l| l.tx.try_send(Msg::Ping).is_ok());
+            if self.links.len() != before {
+                self.refresh();
+                if self
+                    .engine
+                    .peer
+                    .is_some_and(|id| !self.links.contains_key(&id))
+                {
+                    self.stop()
+                }
+            }
+        }
+        self.dirty |= old != self.engine.role;
+        self.flush()
+    }
+    pub fn stop(&mut self) {
+        self.engine.stop(Instant::now());
+        self.dirty = true;
+        self.flush();
+    }
+    pub fn escape(&mut self, on: bool) -> bool {
+        let eat = self.engine.escape(on, Instant::now());
+        if eat {
+            self.dirty = true;
+            self.flush()
+        }
+        eat
+    }
+    pub fn local_move(&mut self, p: Point, dx: i32, drag: bool) {
+        if self.open || !self.ready || self.engine.active() {
+            return;
+        }
+        self.engine
+            .local_move(&self.route, p, dx, drag, Instant::now());
+        if self.engine.active() {
+            self.dirty = true;
+            self.flush()
+        }
+    }
+    pub fn forward(&mut self, input: Input) -> bool {
+        let eat = self.engine.forward(input);
+        self.flush();
+        eat
+    }
+    fn flush(&mut self) {
+        if self.engine.out.is_empty() {
+            return;
+        }
+        let mut queue = std::mem::take(&mut self.engine.out);
+        let mut failed = false;
+        for effect in queue.drain(..) {
+            match effect {
+                Effect::Send(id, m) => {
+                    if !self
+                        .links
+                        .get(&id)
+                        .is_some_and(|l| l.tx.try_send(m).is_ok())
+                    {
+                        self.links.remove(&id);
+                        self.refresh();
+                        failed |= self.engine.peer == Some(id);
+                    }
+                }
+                op => {
+                    if self.access.is_some() {
+                        failed |= !platform::apply(op)
+                    }
+                }
+            }
+        }
+        self.engine.out = queue;
+        if failed && self.engine.active() {
+            self.engine.stop(Instant::now());
+            self.warning = Some("Control returned to this computer.");
+            self.dirty = true;
+            self.flush()
+        }
+    }
+}

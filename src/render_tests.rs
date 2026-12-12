@@ -1,0 +1,150 @@
+//! Offline render tests never open a window, hook devices, or start the LAN transport.
+use crate::{
+    app::{Action, App, Page},
+    config::{Peer, Settings},
+    engine::{Point, Role, Screen, Screens},
+    ui::{anim, icons, Panel},
+};
+use std::{fs, path::Path};
+fn image(p: &tiny_skia::Pixmap) -> Vec<u8> {
+    let mut bytes = p.data().to_vec();
+    for q in bytes.chunks_exact_mut(4) {
+        q.swap(0, 2);
+        let a = q[3] as u32;
+        if a > 0 {
+            for v in &mut q[..3] {
+                *v = (((*v as u32) * 255 + a / 2) / a).min(255) as u8
+            }
+        }
+    }
+    let mut result = vec![];
+    let mut enc = png::Encoder::new(&mut result, p.width(), p.height());
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()
+        .unwrap()
+        .write_image_data(&bytes)
+        .unwrap();
+    result
+}
+
+#[test]
+#[ignore = "Generates icon artwork for the release build"]
+fn artwork() {
+    let mut frames = vec![];
+    for size in [16, 20, 24, 32, 40, 48, 64, 128, 256, 1024] {
+        let mut p = tiny_skia::Pixmap::new(size, size).unwrap();
+        icons::logo(&mut p.as_mut(), 0., 0., size as f32, None);
+        let png = image(&p);
+        if size == 1024 {
+            fs::write("assets/SkyGlide.png", png).unwrap()
+        } else {
+            frames.push((size, png))
+        }
+    }
+    let mut ico = vec![0u8, 0, 1, 0, frames.len() as u8, 0];
+    let mut start = 6 + 16 * frames.len() as u32;
+    for (size, bytes) in &frames {
+        ico.extend([*size as u8, *size as u8, 0, 0, 1, 0, 32, 0]);
+        ico.extend((bytes.len() as u32).to_le_bytes());
+        ico.extend(start.to_le_bytes());
+        start += bytes.len() as u32;
+    }
+    for (_, data) in frames {
+        ico.extend(data)
+    }
+    fs::write("assets/SkyGlide.ico", ico).unwrap()
+}
+
+fn example() -> App {
+    let cfg = Settings::new("Desktop").unwrap();
+    App::new(
+        cfg,
+        Screens(vec![Screen {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        }]),
+        false,
+    )
+}
+#[test]
+fn panel_hit_testing() {
+    let app = example();
+    for scale in [1., 1.25, 1.5, 2.] {
+        let v = Panel::new(&app, scale);
+        let (x, y) = ((196. * scale) as i32, (216. * scale) as i32);
+        assert_eq!(v.hit(x, y), Some(Action::Pair));
+        assert!(!v.inside(0, 0));
+        assert!(v.inside(x, y))
+    }
+}
+#[test]
+fn local_preferences_and_pair_cancellation() {
+    let mut a = example();
+    let p = Point::default();
+    assert!(!a.cfg.keyboard);
+    a.click(Action::Keyboard, p);
+    assert!(a.cfg.keyboard && a.route.keyboard);
+    a.show();
+    a.click(Action::Pair, p);
+    assert_eq!(a.page, Page::Pair);
+    a.close();
+    assert_eq!(a.page, Page::Home);
+}
+#[test]
+#[ignore = "Renders design fixtures to target/previews"]
+fn preview() {
+    let dir = Path::new("target/previews");
+    fs::create_dir_all(dir).unwrap();
+    anim::set_reduced(true);
+    for theme in 0..=2 {
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut a = example();
+            a.cfg.theme = theme;
+            for example in ["start", "pair", "panel", "settings", "lost", "forget"] {
+                match example {
+                    "pair" => a.page = Page::Pair,
+                    "panel" => {
+                        a.page = Page::Home;
+                        a.cfg.row.insert(
+                            0,
+                            Peer {
+                                id: [1; 32],
+                                name: "MacBook".into(),
+                                mac: true,
+                            },
+                        );
+                        a.cfg.row.push(Peer {
+                            id: [2; 32],
+                            name: "Studio PC".into(),
+                            mac: false,
+                        });
+                        a.route.row = a.cfg.row.iter().map(|p| p.id).collect();
+                        a.engine.role = Role::Sender;
+                        a.engine.peer = Some([1; 32]);
+                    }
+                    "settings" => a.page = Page::Settings,
+                    "lost" => {
+                        a.page = Page::Home;
+                        a.route.row.remove(0);
+                        a.engine.role = Role::Local;
+                        a.engine.peer = None;
+                    }
+                    "forget" => a.page = Page::Forget([1; 32]),
+                    _ => {}
+                }
+                let mut panel = Panel::new(&a, scale);
+                let (w, h) = panel.size();
+                let mut p = tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
+                panel.paint(p.data_mut(), None);
+                fs::write(
+                    dir.join(format!("{example}-{theme}-{scale}.png")),
+                    image(&p),
+                )
+                .unwrap();
+            }
+        }
+    }
+}

@@ -1,0 +1,173 @@
+//! Exercise both sides of the real TCP transport without touching physical devices.
+use super::*;
+use crate::engine::{Effect, Engine, Held, Input, Point, Role, Route, Screen, Screens};
+fn host(c: &Settings, pairing: bool) -> (Arc<Host>, Receiver<Event>) {
+    let policy = Access(Arc::default());
+    policy.update(c, pairing.then(|| Instant::now() + WAIT));
+    let (events, rx) = mpsc::sync_channel(16);
+    (
+        Arc::new(Host {
+            me: c.local().clone(),
+            secret: c.private,
+            policy,
+            events,
+        }),
+        rx,
+    )
+}
+fn session(a: &Settings, b: &Settings, pairing: bool) -> (Receiver<Event>, Receiver<Event>) {
+    let (ha, ra) = host(a, pairing);
+    let (hb, rb) = host(b, pairing);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let s = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let reply = listener.accept().unwrap().0;
+    let ta = tag(&a.me);
+    let tb = tag(&b.me);
+    thread::spawn(move || serve(ha, s, true, tb));
+    thread::spawn(move || serve(hb, reply, false, ta));
+    (ra, rb)
+}
+fn next(r: &Receiver<Event>) -> Event {
+    loop {
+        match r.recv_timeout(Duration::from_secs(5)).unwrap() {
+            Event::Message(_, _, Msg::Ping, _) => continue,
+            e => return e,
+        }
+    }
+}
+fn trust(a: &mut Settings, b: &mut Settings) {
+    let (ra, rb) = session(a, b, true);
+    let Event::Review(left) = next(&ra) else {
+        panic!("No local review")
+    };
+    let Event::Review(right) = next(&rb) else {
+        panic!("No remote review")
+    };
+    assert_eq!(left.code, right.code);
+    assert_eq!(left.peer.id, b.me);
+    assert_eq!(right.peer.id, a.me);
+    left.reply.send(true).unwrap();
+    assert!(ra.recv_timeout(Duration::from_millis(80)).is_err());
+    right.reply.send(true).unwrap();
+    let Event::Online(la) = next(&ra) else {
+        panic!("A not connected")
+    };
+    let Event::Online(lb) = next(&rb) else {
+        panic!("B not connected")
+    };
+    a.row.push(la.peer.clone());
+    b.row.push(lb.peer.clone());
+}
+#[test]
+fn no_input_session_after_one_side_declines() {
+    let (ra, rb) = session(
+        &Settings::new("A").unwrap(),
+        &Settings::new("B").unwrap(),
+        true,
+    );
+    let Event::Review(left) = next(&ra) else {
+        panic!()
+    };
+    let Event::Review(right) = next(&rb) else {
+        panic!()
+    };
+    left.reply.send(true).unwrap();
+    right.reply.send(false).unwrap();
+    assert!(matches!(next(&ra), Event::Down(..)));
+    assert!(matches!(next(&rb), Event::Down(..)));
+}
+#[test]
+fn two_approvals_reconnect_send_input_and_release() {
+    let mut a = Settings::new("PC").unwrap();
+    let mut b = Settings::new("Mac").unwrap();
+    trust(&mut a, &mut b);
+    let (ra, rb) = session(&a, &b, false);
+    let Event::Online(la) = next(&ra) else {
+        panic!()
+    };
+    let Event::Online(lb) = next(&rb) else {
+        panic!()
+    };
+    let mut sender = Engine::new(Screens(vec![Screen {
+        x: 0,
+        y: 0,
+        w: 1920,
+        h: 1080,
+    }]));
+    let mut receiver = Engine::new(Screens(vec![Screen {
+        x: 0,
+        y: 0,
+        w: 2560,
+        h: 1440,
+    }]));
+    let r = Route {
+        me: a.me,
+        row: vec![a.me, b.me],
+        auto: true,
+        keyboard: true,
+    };
+    let other = Route {
+        me: b.me,
+        row: r.row.clone(),
+        auto: true,
+        keyboard: true,
+    };
+    let send = |e: &mut Engine, l: &Link| {
+        let Effect::Send(_, m) = e.out.pop().unwrap() else {
+            panic!()
+        };
+        l.tx.send(m).unwrap();
+    };
+    let process = |e: &mut Engine, rx: &Receiver<Event>, route: &Route| {
+        let Event::Message(peer, _, m, t) = next(rx) else {
+            panic!()
+        };
+        e.network(route, peer, m, t, true)
+    };
+    sender.local_move(&r, Point { x: 1919, y: 540 }, 4, false, Instant::now());
+    send(&mut sender, &la);
+    process(&mut receiver, &rb, &other);
+    send(&mut receiver, &lb);
+    process(&mut sender, &ra, &r);
+    assert!(sender.sending());
+    assert_eq!(receiver.role, Role::Receiver);
+    for input in [
+        Input::Move(87, -3),
+        Input::Press(Held::Key(42), true),
+        Input::Press(Held::Button(0), true),
+    ] {
+        assert!(sender.forward(input));
+        send(&mut sender, &la);
+        process(&mut receiver, &rb, &other)
+    }
+    assert!(matches!(
+        receiver.out[..],
+        [
+            Effect::Warp(_),
+            Effect::Warp(Point { x: 91, .. }),
+            Effect::Press(Held::Key(42), true),
+            Effect::Press(Held::Button(0), true)
+        ]
+    ));
+    drop(la);
+    assert!(matches!(next(&rb), Event::Down(..)));
+    receiver.stop(Instant::now());
+    assert!(receiver.out.contains(&Effect::Press(Held::Key(42), false)));
+    assert!(receiver
+        .out
+        .contains(&Effect::Press(Held::Button(0), false)));
+}
+#[test]
+fn unilateral_removal_blocks_reconnect() {
+    let mut a = Settings::new("A").unwrap();
+    let mut b = Settings::new("B").unwrap();
+    trust(&mut a, &mut b);
+    b.row.retain(|p| p.id == b.me);
+    let (ra, rb) = session(&a, &b, false);
+    for r in [ra, rb] {
+        assert!(!matches!(
+            r.recv_timeout(Duration::from_secs(3)),
+            Ok(Event::Online(_) | Event::Review(_))
+        ))
+    }
+}

@@ -1,0 +1,16 @@
+# Hardware checks for the development preview
+
+Use two unlocked computers with local input available. Leave applications containing sensitive information closed during the test. Never put typed text, the pairing code or personal device identifiers in reports.
+
+- [ ] Pair a Windows PC and a Mac. Verify that cancelling at either end leaves no new access. Reopen pairing and confirm the same six digits on both.
+- [ ] Allow the necessary Mac input permissions. Check that no screen recording permission is requested. Reopen the app if macOS asks.
+- [ ] Arrange the row on each device. Close both panels. Cross both ways from the PC, then use the Mac as the physical source.
+- [ ] Repeat between two Windows PCs. Try a third paired computer with the middle one online and offline.
+- [ ] Test the outside left and right edges at different heights. Test internal monitor seams, negative coordinates, corners, 125% and 150% scaling and Retina. Try dragging a window to an edge.
+- [ ] Verify manual switching with Auto switch off. Test left, right and middle click, double click, scrolling and dragging within one destination.
+- [ ] Keep the keyboard local, then share it. Check letters, accented characters, copy and paste shortcuts within one computer, and modifier release. Press Esc twice on the source and on the receiver separately.
+- [ ] Disconnect the network with Shift or a mouse button held in a safe test window. Confirm release on both sides, automatic local return and clean reconnection after sleep.
+- [ ] Remove a device. Reopen both applications and verify there is no automatic trust.
+- [ ] Check left-click toggle, all three themes, tab traversal, reduced motion, the local tray indicator and Quit. Repeat with Skyshot also running.
+
+The automated tests exercise a loopback connection and a simulated desktop. They cannot establish cross-machine latency, system permission behaviour or physical cursor movement.

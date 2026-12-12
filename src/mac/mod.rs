@@ -1,0 +1,393 @@
+mod ffi;
+mod input;
+mod surface;
+pub mod text;
+use crate::{
+    app::{Action, App, Command},
+    config::Settings,
+    ui::{self, anim, Panel},
+};
+use ffi::*;
+pub use input::apply;
+use objc2::{
+    class, define_class, msg_send,
+    rc::{Allocated, Retained},
+    runtime::{AnyObject, NSObject},
+    sel, MainThreadMarker, MainThreadOnly,
+};
+use objc2_foundation::{NSRect, NSString};
+use std::{
+    cell::RefCell,
+    ffi::c_void,
+    ptr::{self, null},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+use surface::{Ev, Kind, Surface};
+#[link(name = "QuartzCore", kind = "framework")]
+extern "C" {}
+extern "C" {
+    static _dispatch_main_q: u8;
+    fn dispatch_async_f(
+        queue: *const c_void,
+        context: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
+}
+static POSTED: AtomicBool = AtomicBool::new(false);
+
+pub fn wake() {
+    extern "C" fn pump(_: *mut c_void) {
+        POSTED.store(false, Ordering::Release);
+        with_host(|h| h.tick());
+    }
+    if !POSTED.swap(true, Ordering::AcqRel) {
+        unsafe {
+            dispatch_async_f(
+                ptr::addr_of!(_dispatch_main_q).cast(),
+                ptr::null_mut(),
+                pump,
+            )
+        }
+    }
+}
+pub fn name() -> String {
+    unsafe {
+        let info: Retained<AnyObject> = msg_send![class!(NSProcessInfo), processInfo];
+        let s: Retained<NSString> = msg_send![&*info, hostName];
+        s.to_string().trim_end_matches(".local").to_string()
+    }
+}
+pub fn error(message: &str) {
+    unsafe {
+        let alert: Retained<AnyObject> = msg_send![class!(NSAlert), new];
+        let _: () = msg_send![&*alert,setMessageText:&*NSString::from_str(message)];
+        let _: isize = msg_send![&*alert, runModal];
+    }
+}
+pub fn activate_existing() {}
+fn main_height() -> f64 {
+    unsafe { CGDisplayBounds(CGMainDisplayID()).size.height }
+}
+fn reduce_motion() -> bool {
+    unsafe {
+        let ws: Retained<AnyObject> = msg_send![class!(NSWorkspace), sharedWorkspace];
+        msg_send![&*ws, accessibilityDisplayShouldReduceMotion]
+    }
+}
+struct Host {
+    app: App,
+    item: Retained<AnyObject>,
+    target: Retained<Target>,
+    fly: Option<Fly>,
+    tap: Option<input::Tap>,
+    lost: Option<Instant>,
+    last_check: Option<Instant>,
+    frames: Option<Retained<AnyObject>>,
+    tip: String,
+}
+struct Fly {
+    surface: Surface,
+    panel: Panel,
+    x: f64,
+    y: f64,
+}
+thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
+fn with_host<T>(f: impl FnOnce(&mut Host) -> T) -> Option<T> {
+    HOST.with(|h| h.try_borrow_mut().ok()?.as_mut().map(f))
+}
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SkyGlideDelegate"]
+    struct Target;
+    impl Target{
+        #[unsafe(method(statusClicked:))]
+        fn clicked(&self,_:Option<&AnyObject>){
+            with_host(|h|{
+                if h.fly.is_some(){h.close()}
+                else if h.lost.take().is_none_or(|t|t.elapsed()>Duration::from_millis(260)){h.show()}
+            });
+        }
+        #[unsafe(method(check:))]
+        fn check(&self,_:Option<&AnyObject>){with_host(|h|h.tick());}
+        #[unsafe(method(frame:))]
+        fn frame(&self,_:Option<&AnyObject>){with_host(|h|h.paint());}
+        #[unsafe(method(applicationWillTerminate:))]
+        fn terminating(&self,_:Option<&AnyObject>){with_host(|h|h.app.stop());}
+    }
+);
+fn schedule(t: &Target, secs: f64, action: objc2::runtime::Sel) -> Retained<AnyObject> {
+    unsafe {
+        let timer: Retained<AnyObject> = msg_send![class!(NSTimer),timerWithTimeInterval:secs,target:t,selector:action,userInfo:null::<AnyObject>(),repeats:true];
+        let run: Retained<AnyObject> = msg_send![class!(NSRunLoop), mainRunLoop];
+        let _: () =
+            msg_send![&*run,addTimer:&*timer,forMode:objc2_foundation::NSRunLoopCommonModes];
+        timer
+    }
+}
+impl Host {
+    fn badge(&mut self) {
+        let tip = self.app.tip();
+        if self.tip == tip {
+            return;
+        }
+        self.tip = tip;
+        unsafe {
+            let b: Retained<AnyObject> = msg_send![&*self.item, button];
+            let _: () = msg_send![&*b,setToolTip:&*NSString::from_str(&self.tip)];
+            let mut pix = tiny_skia::Pixmap::new(54, 54).unwrap();
+            ui::icons::logo(&mut pix.as_mut(), 0., 0., 54., Some(0));
+            if self.app.engine.active() {
+                crate::draw::fill_circle(&mut pix.as_mut(), 43., 43., 9., 0, 255);
+            }
+            if let Some(img) = surface::image(pix.data(), 54, 54, 3.) {
+                let _: () = msg_send![&*img,setTemplate:true];
+                let _: () = msg_send![&*b,setImage:&*img];
+            }
+        }
+    }
+    fn tick(&mut self) {
+        self.app.tick();
+        if self.app.needs_input() {
+            if self
+                .last_check
+                .is_none_or(|p| p.elapsed() >= Duration::from_millis(950))
+            {
+                self.last_check = Some(Instant::now());
+                let screens = input::screens();
+                if screens.0 != self.app.engine.screens.0 {
+                    self.app.stop();
+                    self.app.engine.screens = screens
+                }
+                if !input::allowed() {
+                    self.app.set_ready(false);
+                    self.tap = None
+                } else if !self.tap.as_ref().is_some_and(input::Tap::active) {
+                    self.app.set_ready(false);
+                    self.tap = None;
+                    self.tap = input::Tap::new();
+                    self.app.set_ready(self.tap.is_some());
+                }
+            }
+        } else if self.tap.is_some() {
+            self.app.set_ready(false);
+            self.tap = None;
+            self.last_check = None
+        }
+        if self.app.dirty {
+            self.badge();
+            if let Some(f) = &mut self.fly {
+                f.panel.sync(&self.app);
+                self.paint()
+            }
+            self.app.dirty = false;
+        }
+    }
+    fn paint(&mut self) {
+        let mut animating = false;
+        if let Some(f) = &mut self.fly {
+            let (w, h) = f.panel.size();
+            if (w, h) != (f.surface.w, f.surface.h) {
+                let scale = f.surface.scale;
+                f.surface
+                    .resize(f.x, f.y, w as f64 / scale, h as f64 / scale)
+            }
+            // Solid theme fill. SkyGlide has no screen-recording permission.
+            f.panel.paint(&mut f.surface.buf, None);
+            f.surface.invalidate(None);
+            animating = f.panel.animating();
+        }
+        if animating && self.frames.is_none() {
+            self.frames = Some(schedule(&self.target, 1. / 60., sel!(frame:)))
+        }
+        if !animating {
+            if let Some(t) = self.frames.take() {
+                unsafe {
+                    let _: () = msg_send![&*t, invalidate];
+                }
+            }
+        }
+    }
+    fn show(&mut self) {
+        anim::set_reduced(reduce_motion());
+        self.app.show();
+        let (x, y, k) = unsafe {
+            let button: Retained<AnyObject> = msg_send![&*self.item, button];
+            let win: Option<Retained<AnyObject>> = msg_send![&*button, window];
+            let mut x = input::cursor().x as f64;
+            let mut y = 28.;
+            let mut k = 2.;
+            if let Some(win) = win {
+                let r: NSRect = msg_send![&*win, frame];
+                x = r.origin.x + r.size.width / 2.;
+                y = main_height() - r.origin.y;
+                k = msg_send![&*win, backingScaleFactor];
+            }
+            let d = self
+                .app
+                .engine
+                .screens
+                .0
+                .iter()
+                .find(|r| {
+                    x >= r.x as f64
+                        && x < (r.x + r.w) as f64
+                        && y >= r.y as f64
+                        && y < (r.y + r.h) as f64
+                })
+                .unwrap_or(&self.app.engine.screens.0[0]);
+            let x = (x - ui::W as f64 / 2.)
+                .min((d.x + d.w) as f64 - ui::W as f64 - 8.)
+                .max(d.x as f64 + 8.);
+            (x - ui::M as f64, y + 6. - ui::M as f64, k)
+        };
+        let panel = Panel::new(&self.app, k as f32);
+        let (w, h) = panel.size();
+        let Some(surface) = Surface::new(
+            Kind::Panel,
+            x,
+            y,
+            w as f64 / k,
+            h as f64 / k,
+            k,
+            surface::LEVEL_FLOAT,
+            true,
+            false,
+        ) else {
+            self.app.close();
+            return;
+        };
+        self.fly = Some(Fly {
+            panel,
+            surface,
+            x,
+            y,
+        });
+        self.paint();
+        if let Some(f) = &self.fly {
+            f.surface.appear(true);
+            f.surface.invalidate(None)
+        }
+    }
+    fn close(&mut self) {
+        self.app.close();
+        if let Some(f) = self.fly.take() {
+            f.surface.close()
+        }
+        self.paint()
+    }
+    fn click(&mut self, a: Action) {
+        match self.app.click(a, input::cursor()) {
+            Command::Permissions => {
+                self.close();
+                input::request();
+            }
+            Command::Close => self.close(),
+            Command::Quit => unsafe {
+                self.close();
+                let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+                let _: () = msg_send![&*app,terminate:null::<AnyObject>()];
+            },
+            _ => self.tick(),
+        }
+    }
+}
+fn dispatch(_: Kind, e: Ev) {
+    with_host(|h| {
+        let Some(f) = h.fly.as_mut() else { return };
+        match e {
+            Ev::Draw(r) => f.surface.blit(r),
+            Ev::MouseMove(x, y) => {
+                if f.panel.point(f.panel.hit(x, y)) {
+                    h.paint()
+                }
+            }
+            Ev::MouseDown(x, y) => {
+                if !f.panel.inside(x, y) {
+                    h.close()
+                } else {
+                    f.panel.pressed = f.panel.hit(x, y)
+                }
+            }
+            Ev::MouseUp(x, y) => {
+                if let Some(a) = f
+                    .panel
+                    .pressed
+                    .take()
+                    .filter(|a| Some(*a) == f.panel.hit(x, y))
+                {
+                    h.click(a)
+                }
+            }
+            Ev::Exited => {
+                if f.panel.point(None) {
+                    h.paint()
+                }
+            }
+            Ev::ResignKey => {
+                h.lost = Some(Instant::now());
+                h.close()
+            }
+            Ev::Key(k) => match k.code {
+                53 => {
+                    if let Some(a) = f.panel.escape(&h.app) {
+                        h.click(a)
+                    } else {
+                        h.close()
+                    }
+                }
+                48 | 125 | 126 => {
+                    f.panel.step(k.shift || k.code == 126);
+                    h.paint()
+                }
+                36 | 49 => {
+                    if let Some(a) = f.panel.hover {
+                        h.click(a)
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    });
+}
+pub fn run(cfg: Settings) -> std::io::Result<()> {
+    let mtm = MainThreadMarker::new().expect("AppKit must run on the main thread");
+    unsafe {
+        let ns: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+        let _: bool = msg_send![&*ns,setActivationPolicy:1isize];
+        let t: Allocated<Target> = Target::alloc(mtm);
+        let target: Retained<Target> = msg_send![t, init];
+        let _: () = msg_send![&*ns,setDelegate:&*target];
+        let bar: Retained<AnyObject> = msg_send![class!(NSStatusBar), systemStatusBar];
+        let item: Retained<AnyObject> = msg_send![&*bar,statusItemWithLength:-2.0f64];
+        let button: Retained<AnyObject> = msg_send![&*item, button];
+        let _: () = msg_send![&*button,setTarget:&*target];
+        let _: () = msg_send![&*button,setAction:sel!(statusClicked:)];
+        let _: isize = msg_send![&*button,sendActionOn:(1usize<<2)|(1<<4)];
+        let first = cfg.row.len() == 1;
+        let app = App::new(cfg, input::screens(), true);
+        let timer = schedule(&target, 0.075, sel!(check:));
+        let mut h = Host {
+            app,
+            item,
+            target,
+            fly: None,
+            tap: None,
+            lost: None,
+            last_check: None,
+            frames: None,
+            tip: String::new(),
+        };
+        h.badge();
+        HOST.with(|host| *host.borrow_mut() = Some(h));
+        let _: () = msg_send![&*ns, finishLaunching];
+        if first {
+            with_host(|h| h.show());
+        }
+        let _: () = msg_send![&*ns, run];
+        let _: () = msg_send![&*timer, invalidate];
+    }
+    Ok(())
+}
