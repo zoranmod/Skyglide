@@ -32,7 +32,20 @@ pub enum InputStatus {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Permission {
     Accessibility,
+    DeviceControl,
+    AppControl,
     InputMonitoring,
+}
+#[cfg(any(target_os = "macos", test))]
+impl Permission {
+    // Different names for the same Core Graphics posting permission in System Settings.
+    pub fn posting(major: isize, minor: isize) -> Self {
+        match (major, minor) {
+            (..=26, _) => Self::Accessibility,
+            (27, ..=2) => Self::DeviceControl,
+            _ => Self::AppControl,
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
@@ -91,6 +104,8 @@ pub struct App {
     pub dirty: bool,
     pub warning: Option<&'static str>,
     pub input: InputStatus,
+    #[cfg(any(target_os = "macos", test))]
+    pub requested: Option<Permission>,
     pub network_failed: bool,
     last_ping: Instant,
 }
@@ -125,6 +140,8 @@ impl App {
             dirty: true,
             warning: None,
             network_failed: false,
+            #[cfg(any(target_os = "macos", test))]
+            requested: None,
             input: if live {
                 InputStatus::Idle
             } else {
@@ -141,6 +158,10 @@ impl App {
     }
     pub fn set_input(&mut self, status: InputStatus) {
         if status != self.input {
+            #[cfg(any(target_os = "macos", test))]
+            {
+                self.requested = None;
+            }
             let was_ready = self.input == InputStatus::Ready;
             self.input = status;
             self.dirty = true;
@@ -371,6 +392,7 @@ impl App {
             Action::Permissions(p)
                 if self.input == InputStatus::Needs(p) && !self.network_failed =>
             {
+                self.requested = Some(p);
                 return Command::Permissions(p);
             }
             Action::Quit => {

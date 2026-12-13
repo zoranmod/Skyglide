@@ -2,14 +2,14 @@
 
 Share a mouse between Windows PCs and Macs on a private local network. Turn **Keyboard follows mouse** on when you want to type on the other computer too.
 
-**0.1.2 · development preview.** [All downloads](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.2). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
+**0.1.3 · development preview.** [All downloads](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.3). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
 
 ## Install
 
 Quit any running copy on the computer you are upgrading. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — [Download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.2/SkyGlide-0.1.2-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
-- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.2/SkyGlide-0.1.2-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
+- **Windows x64** — [Download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.3/SkyGlide-0.1.3-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.3/SkyGlide-0.1.3-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
 The preview has no Windows publisher certificate or Apple notarization. The Mac app is ad hoc signed and the PKG is unsigned. Your operating system may block opening it. Check the source before running software. Keep system protections enabled.
 
@@ -49,7 +49,8 @@ Your display names, preferences, device keys and pairings live in a single per-u
 ## Platform notes
 
 - **Windows** — Run SkyGlide as a normal user. Opening it again brings back the panel. If the icon is hidden, open the arrow by the clock and drag SkyGlide onto the taskbar. If Windows asks, allow your private network only. Elevated windows and the secure desktop are outside the scope of this preview.
-- **macOS** — Put SkyGlide.app in Applications. Allow Local Network and Accessibility, plus Input Monitoring if requested. Click the permission row to open the relevant pane under System Settings → Privacy & Security. If the app is missing, add it using **+**. Quit and reopen SkyGlide if requested. The Mac uses an opaque background. Screen Recording is never requested. The test bundle uses an ad hoc signature by default and is not notarized.
+- **macOS** — Open the copy in Applications and allow Local Network for pairing. When connected to a paired computer, click the warning in the SkyGlide panel to request mouse and keyboard event access. On macOS 27.0–27.2.x look under **Privacy & Security → Device Control and Data Access**. On earlier systems the pane is called **Accessibility**. From 27.3, follow the system prompt for event control under **System & App Protection Override** and limit access to the apps you need. Only grant input access to a build you trust. SkyGlide does not require Full Disk Access or Screen Recording.
+- **If a Mac permission looks enabled but the warning remains** — Quit SkyGlide from the menu bar. Remove only the SkyGlide entry from the indicated permission list, then add the installed copy from Applications with **+**. Reopen that same copy. The ad hoc signature changes between builds, so macOS can retain an entry for a different copy. If SkyGlide asks for **Input Monitoring**, review that permission separately. [Apple's permission guide](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac) and [macOS 27.3 privacy changes](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes).
 - **Keys** — The destination layout determines the characters. Windows Ctrl corresponds to Mac Command. Media keys and trackpad gestures are outside the current scope.
 - **Network** — The two machines must be able to discover each other over local IPv4. SkyGlide uses UDP and TCP port 47919. Guest Wi-Fi, client isolation and firewalls can prevent pairing. No cloud service or Skyshot installation is required.
 

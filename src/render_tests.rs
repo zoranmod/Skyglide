@@ -81,12 +81,64 @@ fn panel_hit_testing() {
     }
 }
 #[test]
+fn posting_pane_tracks_mac_version_including_27_2_1() {
+    use crate::app::Permission;
+    for (major, minor, expected) in [
+        (13, 0, Permission::Accessibility),
+        (26, 6, Permission::Accessibility),
+        (27, 0, Permission::DeviceControl),
+        (27, 2, Permission::DeviceControl),
+        (27, 3, Permission::AppControl),
+    ] {
+        assert_eq!(Permission::posting(major, minor), expected);
+    }
+}
+#[test]
+fn revoking_event_access_stops_the_session_and_clears_pending_actions() {
+    use crate::app::{Command, InputStatus, Permission};
+    use crate::engine::{Input, Msg};
+    let mut app = example();
+    let peer = [9; 32];
+    app.route.row.push(peer);
+    let now = std::time::Instant::now();
+    app.engine
+        .start(&app.route, peer, None, Point::default(), now);
+    app.engine
+        .network(&app.route, peer, Msg::Ready(1), now, true);
+    assert!(app.engine.sending());
+    let needs = InputStatus::Needs(Permission::DeviceControl);
+    app.set_input(needs);
+    assert!(!app.engine.active());
+    assert!(!app.forward(Input::Move(7, 0)));
+    assert!(
+        app.click(
+            Action::Permissions(Permission::Accessibility),
+            Point::default()
+        ) == Command::None
+    );
+    assert_eq!(app.requested, None);
+    app.click(
+        Action::Permissions(Permission::DeviceControl),
+        Point::default(),
+    );
+    app.set_input(needs);
+    assert_eq!(app.requested, Some(Permission::DeviceControl));
+    app.set_input(InputStatus::Ready);
+    assert_eq!(app.requested, None);
+    assert!(!app.engine.active());
+}
+#[test]
 fn permission_rows_track_each_change_and_never_cover_network_errors() {
     use crate::app::{Command, InputStatus, Permission};
     let mut app = example();
     let mut panel = Panel::new(&app, 1.);
     let position = |p: &Panel| p.hit(116, 119);
-    for p in [Permission::Accessibility, Permission::InputMonitoring] {
+    for p in [
+        Permission::Accessibility,
+        Permission::DeviceControl,
+        Permission::AppControl,
+        Permission::InputMonitoring,
+    ] {
         app.set_input(InputStatus::Needs(p));
         panel.sync(&app);
         assert_eq!(position(&panel), Some(Action::Permissions(p)));
@@ -275,10 +327,11 @@ fn preview() {
             let mut a = example();
             a.cfg.theme = theme;
             for example in [
-                "start", "pair", "panel", "settings", "rename", "access", "listen", "lost",
-                "forget",
+                "start", "pair", "panel", "settings", "rename", "access", "control", "retry",
+                "apps", "listen", "lost", "forget",
             ] {
                 a.input = crate::app::InputStatus::Ready;
+                a.requested = None;
                 match example {
                     "pair" => a.page = Page::Pair,
                     "panel" => {
@@ -306,16 +359,20 @@ fn preview() {
                     "rename" => {
                         a.click(Action::Rename(a.cfg.me), Point::default());
                     }
-                    "access" | "listen" => {
+                    "access" | "control" | "retry" | "apps" | "listen" => {
                         use crate::app::{InputStatus, Permission};
                         a.page = Page::Home;
                         a.engine.role = Role::Local;
                         a.engine.peer = None;
-                        a.input = InputStatus::Needs(if example == "access" {
-                            Permission::Accessibility
-                        } else {
-                            Permission::InputMonitoring
+                        a.input = InputStatus::Needs(match example {
+                            "access" => Permission::Accessibility,
+                            "control" | "retry" => Permission::DeviceControl,
+                            "apps" => Permission::AppControl,
+                            _ => Permission::InputMonitoring,
                         });
+                        if example == "retry" {
+                            a.requested = Some(Permission::DeviceControl);
+                        }
                     }
                     "lost" => {
                         a.page = Page::Home;
@@ -326,10 +383,22 @@ fn preview() {
                     "forget" => a.page = Page::Forget([1; 32]),
                     _ => {}
                 }
+                if matches!(example, "control" | "retry") {
+                    a.cfg.row[0].name = "Desktop".into();
+                    a.cfg.row[0].mac = false;
+                    a.cfg.row[1].name = "MacBook".into();
+                    a.cfg.row[1].mac = true;
+                }
                 let mut panel = Panel::new(&a, scale);
                 let (w, h) = panel.size();
                 let mut p = tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
                 panel.paint(p.data_mut(), None);
+                if matches!(example, "control" | "retry") {
+                    a.cfg.row[1].name = "Desktop".into();
+                    a.cfg.row[1].mac = cfg!(target_os = "macos");
+                    a.cfg.row[0].name = "MacBook".into();
+                    a.cfg.row[0].mac = true;
+                }
                 fs::write(
                     dir.join(format!("{example}-{theme}-{scale}.png")),
                     image(&p),

@@ -41,54 +41,77 @@ thread_local! {
     static LAST:RefCell<Option<(Instant,Point,u8,i64)>>=const{RefCell::new(None)};
 }
 
+fn posting_permission() -> Permission {
+    let os = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+    Permission::posting(os.majorVersion, os.minorVersion)
+}
+
+// SkyGlide posts Core Graphics events. Accessibility client trust is a
+// different permission, even when macOS groups both under a single switch.
+pub fn can_post() -> bool {
+    unsafe { CGPreflightPostEventAccess() }
+}
+
 pub fn request(permission: Permission) {
-    // Only after a click. A denied request may no longer display a system
-    // prompt, so also open the matching pane as in Skyshot's welcome panel.
+    // Called only by a click on the pending permission. Recheck before
+    // requesting it because the user may have changed it in another window.
     use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
     use objc2_foundation::NSString;
     unsafe {
         let pane = match permission {
-            Permission::Accessibility => {
-                if !AXIsProcessTrusted() {
-                    let key = kAXTrustedCheckOptionPrompt as *const AnyObject;
-                    let yes: Retained<AnyObject> =
-                        msg_send![class!(NSNumber), numberWithBool: true];
-                    let opts: Retained<AnyObject> =
-                        msg_send![class!(NSDictionary), dictionaryWithObject: &*yes, forKey: key];
-                    AXIsProcessTrustedWithOptions(Retained::as_ptr(&opts) as Ref);
-                } else if !CGPreflightPostEventAccess() {
-                    CGRequestPostEventAccess();
-                } else {
+            Permission::InputMonitoring => {
+                if !can_post() || CGPreflightListenEventAccess() || CGRequestListenEventAccess() {
                     return;
                 }
-                "Privacy_Accessibility"
+                "?Privacy_ListenEvent"
             }
-            Permission::InputMonitoring if allowed() && !CGPreflightListenEventAccess() => {
-                CGRequestListenEventAccess();
-                "Privacy_ListenEvent"
+            p => {
+                if p != posting_permission() || can_post() || CGRequestPostEventAccess() {
+                    return;
+                }
+                // The old Accessibility link can point to a different
+                // permission after the 27.3 split. Show the parent pane there.
+                if p == Permission::AppControl {
+                    ""
+                } else {
+                    "?Privacy_Accessibility"
+                }
             }
-            _ => return,
         };
-        let address = NSString::from_str(&format!(
-            "x-apple.systempreferences:com.apple.preference.security?{pane}"
-        ));
-        let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: &*address];
-        if let Some(url) = url {
-            let workspace: Retained<AnyObject> = msg_send![class!(NSWorkspace), sharedWorkspace];
-            let _: bool = msg_send![&*workspace, openURL: &*url];
+        let workspace: Retained<AnyObject> = msg_send![class!(NSWorkspace), sharedWorkspace];
+        for suffix in [pane, ""] {
+            let address = NSString::from_str(&format!(
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension{suffix}"
+            ));
+            let url: Option<Retained<AnyObject>> =
+                msg_send![class!(NSURL), URLWithString: &*address];
+            if let Some(url) = url {
+                let opened: bool = msg_send![&*workspace, openURL: &*url];
+                if opened {
+                    break;
+                }
+            }
+            if suffix.is_empty() {
+                break;
+            }
         }
     }
 }
 
-// Do not request an extra permission if Accessibility already enables the tap.
-pub fn status(allowed: bool, active: bool) -> InputStatus {
-    classify(allowed, active, || unsafe {
+// Do not request an extra permission if the active event tap already works.
+pub fn status(posting: bool, active: bool) -> InputStatus {
+    classify(posting, active, posting_permission, || unsafe {
         CGPreflightListenEventAccess()
     })
 }
-fn classify(allowed: bool, active: bool, listening: impl FnOnce() -> bool) -> InputStatus {
-    if !allowed {
-        InputStatus::Needs(Permission::Accessibility)
+fn classify(
+    posting: bool,
+    active: bool,
+    pane: impl FnOnce() -> Permission,
+    listening: impl FnOnce() -> bool,
+) -> InputStatus {
+    if !posting {
+        InputStatus::Needs(pane())
     } else if active {
         InputStatus::Ready
     } else if !listening() {
@@ -100,23 +123,28 @@ fn classify(allowed: bool, active: bool, listening: impl FnOnce() -> bool) -> In
 #[test]
 fn request_only_the_missing_permission() {
     let skip = || panic!("never check listening when unnecessary");
+    let unused = || panic!("no posting prompt once permission granted");
+    for pane in [
+        Permission::Accessibility,
+        Permission::DeviceControl,
+        Permission::AppControl,
+    ] {
+        for active in [false, true] {
+            assert_eq!(
+                classify(false, active, || pane, skip),
+                InputStatus::Needs(pane)
+            );
+        }
+    }
+    assert_eq!(classify(true, true, unused, skip), InputStatus::Ready);
     assert_eq!(
-        classify(false, false, skip),
-        InputStatus::Needs(Permission::Accessibility)
-    );
-    assert_eq!(
-        classify(false, true, skip),
-        InputStatus::Needs(Permission::Accessibility)
-    );
-    assert_eq!(classify(true, true, skip), InputStatus::Ready);
-    assert_eq!(
-        classify(true, false, || false),
+        classify(true, false, unused, || false),
         InputStatus::Needs(Permission::InputMonitoring)
     );
-    assert_eq!(classify(true, false, || true), InputStatus::Unavailable);
-}
-pub fn allowed() -> bool {
-    unsafe { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
+    assert_eq!(
+        classify(true, false, unused, || true),
+        InputStatus::Unavailable
+    );
 }
 pub fn screens() -> Screens {
     let mut ids = [0; 32];
@@ -167,7 +195,7 @@ pub struct Tap {
 }
 impl Tap {
     pub fn new() -> Option<Self> {
-        if !allowed() {
+        if !can_post() {
             return None;
         }
         unsafe {
@@ -218,7 +246,7 @@ extern "C" fn event(_: Ref, kind: u32, e: Ref, _: *mut c_void) -> Ref {
     if kind >= u32::MAX - 1 {
         with_host(|h| h.app.stop());
         let tap = TAP.with(Cell::get);
-        if !tap.is_null() && allowed() {
+        if !tap.is_null() && can_post() {
             unsafe { CGEventTapEnable(tap, true) }
         }
         return e;

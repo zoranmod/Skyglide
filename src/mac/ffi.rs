@@ -147,12 +147,6 @@ extern "C" {
     pub fn CTLineDraw(line: Ref, ctx: Ref);
 }
 
-#[link(name = "ApplicationServices", kind = "framework")]
-extern "C" {
-    pub fn AXIsProcessTrusted() -> bool;
-    pub fn AXIsProcessTrustedWithOptions(options: Ref) -> bool;
-    pub static kAXTrustedCheckOptionPrompt: Ref;
-}
 /// sRGB: the colour space every buffer of SkyGlide is in.
 /// (made once for the whole program, whichever thread asks first; it lives as long as SkyGlide)
 pub fn srgb() -> Ref {

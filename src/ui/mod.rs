@@ -149,24 +149,43 @@ impl Scene {
                 InputStatus::Needs(p) => {
                     use crate::app::Permission;
                     let message = match p {
-                        Permission::Accessibility => "Enable SkyGlide in Accessibility",
-                        Permission::InputMonitoring => "Enable SkyGlide in Input Monitoring",
+                        Permission::Accessibility => "Accessibility",
+                        Permission::DeviceControl => "Device Control and Data Access",
+                        Permission::AppControl => "System & App Protection Override",
+                        Permission::InputMonitoring => "Input Monitoring",
                     };
                     (Some(message), Some(Permissions(p)))
                 }
             }
         };
         if let Some(msg) = warn_text {
-            v.parts.push(Card(y, 38.));
-            v.symbol(32., y + 19., Icon::Shield, warn());
+            let height = if action.is_some() { 50. } else { 38. };
+            v.parts.push(Card(y, height));
+            v.symbol(32., y + height / 2., Icon::Shield, warn());
             if let Some(a) = action {
-                v.text(50., y + 19., 222., msg, Font::Small, warn());
-                v.symbol(w - 33., y + 19., Icon::Right, tool_ink());
-                v.slots.push((a, [X, y, width, 38.]))
+                let face = if text::measure(msg, Font::Strong, 1.).0 as f32 > w - 102. {
+                    Font::Small
+                } else {
+                    Font::Strong
+                };
+                v.text(50., y + 16., w - 98., msg, face, warn());
+                #[cfg(any(target_os = "macos", test))]
+                if let Permissions(permission) = a {
+                    let hint = if app.requested == Some(permission) {
+                        "Re-add SkyGlide with + and reopen."
+                    } else if permission == crate::app::Permission::InputMonitoring {
+                        "Click to request input monitoring."
+                    } else {
+                        "Click to request input control."
+                    };
+                    v.text(50., y + 34., w - 98., hint, Font::Small, soft());
+                }
+                v.symbol(w - 33., y + height / 2., Icon::Right, tool_ink());
+                v.slots.push((a, [X, y, width, height]))
             } else {
                 v.text(50., y + 19., 248., msg, Font::Small, warn());
             }
-            y += 48.;
+            y += height + 10.;
         }
         let mut foot = format!("{} connected", app.route.row.len() - 1);
         match app.page {

@@ -204,36 +204,8 @@ impl Host {
         }
     }
     fn tick(&mut self) {
+        self.refresh_input();
         self.app.tick();
-        if self.app.needs_input() {
-            if self
-                .last_check
-                .is_none_or(|p| p.elapsed() >= Duration::from_millis(950))
-            {
-                self.last_check = Some(Instant::now());
-                let screens = input::screens();
-                if screens.0 != self.app.engine.screens.0 {
-                    self.app.stop();
-                    self.app.engine.screens = screens
-                }
-                let allowed = input::allowed();
-                if !allowed || !self.tap.as_ref().is_some_and(input::Tap::active) {
-                    if self.app.input == InputStatus::Ready {
-                        self.app.set_input(InputStatus::Idle);
-                    }
-                    self.tap = None;
-                    if allowed {
-                        self.tap = input::Tap::new().filter(input::Tap::active);
-                    }
-                }
-                self.app
-                    .set_input(input::status(allowed, self.tap.is_some()));
-            }
-        } else if self.last_check.is_some() || self.app.input != InputStatus::Idle {
-            self.app.set_input(InputStatus::Idle);
-            self.tap = None;
-            self.last_check = None
-        }
         if let Some(cue) = self.app.engine.cue.take() {
             self.pulse = Pulse::new(cue);
             self.paint();
@@ -245,6 +217,37 @@ impl Host {
                 self.paint()
             }
             self.app.dirty = false;
+        }
+    }
+    fn refresh_input(&mut self) {
+        if self.app.needs_input() {
+            if self
+                .last_check
+                .is_none_or(|p| p.elapsed() >= Duration::from_millis(950))
+            {
+                self.last_check = Some(Instant::now());
+                let screens = input::screens();
+                if screens.0 != self.app.engine.screens.0 {
+                    self.app.stop();
+                    self.app.engine.screens = screens
+                }
+                let posting = input::can_post();
+                if !posting || !self.tap.as_ref().is_some_and(input::Tap::active) {
+                    if self.app.input == InputStatus::Ready {
+                        self.app.set_input(InputStatus::Idle);
+                    }
+                    self.tap = None;
+                    if posting {
+                        self.tap = input::Tap::new().filter(input::Tap::active);
+                    }
+                }
+                self.app
+                    .set_input(input::status(posting, self.tap.is_some()));
+            }
+        } else if self.last_check.is_some() || self.app.input != InputStatus::Idle {
+            self.app.set_input(InputStatus::Idle);
+            self.tap = None;
+            self.last_check = None
         }
     }
     fn paint(&mut self) {
@@ -279,6 +282,9 @@ impl Host {
     fn show(&mut self) {
         anim::set_reduced(reduce_motion());
         self.app.show();
+        // Refresh before building the panel after a trip to System Settings.
+        self.last_check = None;
+        self.refresh_input();
         let (x, y, k, left) = unsafe {
             let button: Retained<AnyObject> = msg_send![&*self.item, button];
             let win: Option<Retained<AnyObject>> = msg_send![&*button, window];
