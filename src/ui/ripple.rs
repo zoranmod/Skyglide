@@ -1,8 +1,10 @@
 //! A small, independent surface at the seam. All distances here are logical
 //! pixels. Rendering never holds up the pointer or decides when to cross.
+mod trail;
 use super::anim::ease_out;
 use crate::engine::{Cue, Engine, Side};
 use std::time::Instant;
+use trail::Trail;
 
 pub const WIDTH: i32 = 80;
 pub const HEIGHT: i32 = 168;
@@ -40,6 +42,7 @@ pub struct Animation {
     pub cue: Cue,
     pressure: Option<f32>,
     motion: Motion,
+    trail: Trail,
     travel: u64,
     start: Instant,
     clock: Instant,
@@ -73,6 +76,7 @@ impl Animation {
             cue,
             pressure,
             motion,
+            trail: Trail::default(),
             travel: engine.wave_sample(cue.side).0,
             start: now,
             clock: now,
@@ -91,6 +95,12 @@ impl Animation {
             self.travel = travel;
         }
         let Some(strength) = &mut self.pressure else {
+            if self.cue.arriving {
+                let Some(point) = engine.arrival_point() else {
+                    return false;
+                };
+                return self.trail.frame(fx, buf, elapsed, point, self.motion);
+            }
             return fx.release(buf, elapsed, self.motion);
         };
         let target = engine
@@ -112,18 +122,35 @@ pub struct Ripple {
     pub cue: Cue,
     pub w: i32,
     pub h: i32,
+    scale: f32,
+    // Windows supplies screen pixels. Core Graphics supplies screen points.
+    pixels_per_coord: f32,
 }
 impl Ripple {
     pub fn new(cue: Cue, scale: f32) -> Self {
-        let (w, h) = if cue.side.vertical() {
-            (HEIGHT, WIDTH)
+        let (depth, span) = if cue.arriving {
+            (104, 208)
         } else {
             (WIDTH, HEIGHT)
         };
+        let (w, h) = if cue.side.vertical() {
+            (span, depth)
+        } else {
+            (depth, span)
+        };
         Self {
             cue,
+            scale,
+            pixels_per_coord: 1.,
             w: (w as f32 * scale).round() as i32,
             h: (h as f32 * scale).round() as i32,
+        }
+    }
+    #[cfg(any(target_os = "macos", test))]
+    pub fn mac(cue: Cue) -> Self {
+        Self {
+            pixels_per_coord: 2.,
+            ..Self::new(cue, 2.)
         }
     }
     /// Screen coordinates. Windows uses physical pixels and AppKit uses points.
@@ -209,7 +236,7 @@ impl Ripple {
         } else {
             (self.w, self.h)
         };
-        let step = WIDTH as f32 / w as f32;
+        let step = 1. / self.scale;
         let w = w as usize;
         let right = matches!(self.cue.side, Side::Right | Side::Bottom);
         buf.fill(0);
@@ -355,8 +382,10 @@ mod tests {
                 },
                 1.25,
             );
-            assert_eq!(l.origin(l.w, l.h), (-1920, 95));
-            assert_eq!(r.origin(r.w, r.h), (-2019, 95));
+            let (depth, span) = if arriving { (130, 260) } else { (100, 210) };
+            assert_eq!((l.w, l.h), (depth, span));
+            assert_eq!(l.origin(l.w, l.h), (-1920, 200 - span / 2));
+            assert_eq!(r.origin(r.w, r.h), (-1919 - depth, 200 - span / 2));
             let mut a = vec![0; (l.w * l.h * 4) as usize];
             let mut b = a.clone();
             assert!(l.release(&mut a, 0.07, Motion::default()));
