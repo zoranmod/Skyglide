@@ -2,16 +2,16 @@
 
 Share a mouse between Windows PCs and Macs on a private local network. Turn **Keyboard follows mouse** on when you want to type on the other computer too.
 
-**Windows 0.1.4 · macOS 0.1.3 · development previews.** [All releases](https://github.com/zoranmod/Skyglide/releases). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
+**Windows 0.1.5 · macOS 0.1.3 · development previews.** [All releases](https://github.com/zoranmod/Skyglide/releases). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
 
 ## Install
 
 Quit any running copy on the computer you are upgrading. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.4** and **Install 0.1.4 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.4/SkyGlide-0.1.4-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.5** and **Install 0.1.5 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.5/SkyGlide-0.1.5-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
 - **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.3/SkyGlide-0.1.3-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
-Windows 0.1.4 uses the signed in-app update channel and has no Windows publisher certificate. The published 0.1.3 Mac app is ad hoc signed, its PKG is unsigned and neither has Apple notarization. Your operating system may block opening these packages. Keep system protections enabled.
+Windows 0.1.5 uses the signed in-app update channel and has no Windows publisher certificate. The published 0.1.3 Mac app is ad hoc signed, its PKG is unsigned and neither has Apple notarization. Your operating system may block opening these packages. Keep system protections enabled.
 
 ## Set up
 

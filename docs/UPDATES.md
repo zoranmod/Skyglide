@@ -11,7 +11,7 @@ The update signature is separate from Authenticode or Apple notarization. The up
 
 ## Windows-only preview
 
-Use the Windows EXE, portable ZIP and Setup from the same verified CI run. Attach only those three files to a draft preview targeting the tested commit. On the original Windows signing profile, verify the filenames and hashes and run `python tools/sign_update.py --windows-only 0.1.4 PATH_TO_FOLDER` with the release version. Attach the generated `SkyGlide-updates.json` to the draft. Keep the private signing identity on the signing computer.
+Use the Windows EXE, portable ZIP and Setup from the same verified CI run. Attach only those three files to a draft preview targeting the tested commit. On the original Windows signing profile, verify the filenames and hashes and run `python tools/sign_update.py --windows-only 0.1.5 PATH_TO_FOLDER` with the release version. Attach the generated `SkyGlide-updates.json` to the draft. Keep the private signing identity on the signing computer.
 
 Download the four draft files to `target/windows-update` and run `cargo test --locked staged_windows_update -- --ignored --nocapture`. Publish after verification and run `cargo test --locked public_windows_downloads -- --ignored --nocapture` to check the live feed and all Windows packages. The Mac updater skips releases without a Mac ZIP.
 

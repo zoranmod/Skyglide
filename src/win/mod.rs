@@ -374,9 +374,9 @@ impl Host {
             SetTimer(self.hwnd, TICK, if self.watch { 50 } else { 500 }, None);
         }
         if let Some(hooks) = &mut self.hooks {
-            let at_edge = !self.app.open && self.app.engine.needs_edge_motion(&self.app.route);
-            if !hooks.track_edge(self.hwnd, at_edge) && at_edge {
-                self.app.warning = Some("Edge unavailable. Turn off edge resistance.");
+            let armed = !self.app.open && self.app.engine.needs_edge_motion(&self.app.route);
+            if !hooks.track_edge(self.hwnd, armed) && armed {
+                self.app.warning = Some("Edge unavailable. Select a computer manually.");
                 self.app.engine.cancel_pressure();
             }
         }
@@ -441,10 +441,12 @@ impl Host {
             }
             PUMP => {
                 POSTED.store(false, Ordering::Release);
+                input::flush_releases(&mut self.app);
                 self.app.tick();
                 self.refresh()
             }
             WM_TIMER if w == TICK => {
+                input::flush_releases(&mut self.app);
                 self.app.tick();
                 self.refresh()
             }

@@ -17,7 +17,9 @@ use windows_sys::Win32::{
 
 thread_local! {
     static PARK:Cell<HWND>=const{Cell::new(null_mut())};
-    static PARKED:Cell<bool>=const{Cell::new(false)};
+    static PARKED:Cell<Option<Point>>=const{Cell::new(None)};
+    static PLACING:Cell<Option<Point>>=const{Cell::new(None)};
+    static RELEASES:Cell<u8>=const{Cell::new(0)};
 }
 const OURS: usize = 0x53474c44;
 pub fn cursor() -> Point {
@@ -152,29 +154,86 @@ pub unsafe fn edge_move(app: &mut crate::app::App, handle: LPARAM) {
     {
         return;
     }
-    // Never forward this extra delta. The ordinary hook handles all motion
-    // away from the edge and all input during an active session.
-    app.local_move(cursor(), m.lLastX, dragging(app.cfg.keyboard));
+    // This is an independent path to the edge. A clamped LL mouse move
+    // may have produced no delta, or the UI could have missed that callback.
+    let point = cursor();
+    if app.engine.raw_edge_sample(&app.route, point, m.lLastX) {
+        app.local_move(point, m.lLastX, dragging(app.cfg.keyboard));
+    }
+}
+
+// A nested callback during a window or tray operation cannot borrow Host.
+// Never leak parked clicks locally. Remember only outstanding button ups,
+// so an interrupted drag cannot leave the remote button pressed.
+fn busy_mouse(msg: u32, data: i16, p: Point) -> bool {
+    if PARKED.with(Cell::get).is_none()
+        || (msg == WM_MOUSEMOVE && PLACING.with(Cell::get) == Some(p))
+    {
+        return false;
+    }
+    let button = match msg {
+        WM_LBUTTONUP => 0,
+        WM_RBUTTONUP => 1,
+        WM_MBUTTONUP => 2,
+        WM_XBUTTONUP if data == 1 => 3,
+        WM_XBUTTONUP => 4,
+        _ => return true,
+    };
+    RELEASES.with(|v| v.set(v.get() | (1 << button)));
+    super::wake();
+    true
+}
+
+pub fn flush_releases(app: &mut crate::app::App) {
+    let bits = RELEASES.with(Cell::take);
+    if bits != 0 && app.engine.sending() {
+        for button in 0..=4 {
+            if bits & (1 << button) != 0 {
+                app.forward(Input::Press(Held::Button(button), false));
+            }
+        }
+    }
+}
+
+#[test]
+fn busy_hook_does_not_click_through_or_trap_the_app_warp() {
+    let p = Point { x: 32, y: 700 };
+    assert!(!busy_mouse(WM_MOUSEMOVE, 0, p));
+    assert!(!busy_mouse(WM_LBUTTONDOWN, 0, p));
+    PARKED.with(|v| v.set(Some(p)));
+    assert!(busy_mouse(WM_MOUSEMOVE, 0, p));
+    assert!(busy_mouse(WM_LBUTTONDOWN, 0, p));
+    assert!(busy_mouse(WM_LBUTTONUP, 0, p));
+    assert!(busy_mouse(WM_XBUTTONUP, 2, p));
+    assert_eq!(RELEASES.with(Cell::take), 0b10001);
+    PLACING.with(|v| v.set(Some(p)));
+    assert!(!busy_mouse(WM_MOUSEMOVE, 0, p));
+    assert!(busy_mouse(WM_LBUTTONDOWN, 0, p));
+    PLACING.with(|v| v.set(None));
+    PARKED.with(|v| v.set(None));
 }
 
 unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code >= 0 {
         let ev = &*(l as *const MSLLHOOKSTRUCT);
-        if w as u32 == WM_MOUSEMOVE && ev.dwExtraInfo == OURS && PARKED.with(Cell::get) {
+        if w as u32 == WM_MOUSEMOVE && ev.dwExtraInfo == OURS && PARKED.with(Cell::get).is_some() {
             return 1;
         }
         if ev.flags & LLMHF_INJECTED == 0 && ev.dwExtraInfo != OURS {
+            let msg = w as u32;
+            let data = (ev.mouseData >> 16) as i16;
+            let p = Point {
+                x: ev.pt.x,
+                y: ev.pt.y,
+            };
             let eaten = with_host(|h| {
                 let app = &mut h.app;
-                let msg = w as u32;
-                let data = (ev.mouseData >> 16) as i16;
+                flush_releases(app);
                 if msg == WM_MOUSEMOVE {
-                    let p = Point {
-                        x: ev.pt.x,
-                        y: ev.pt.y,
-                    };
                     if app.engine.sending() {
-                        let old = cursor();
+                        // This is the verified, fixed anchor. GetCursorPos
+                        // can already report this event's proposed position.
+                        let old = PARKED.with(Cell::get).unwrap_or_else(cursor);
                         let dx = (p.x - old.x).clamp(-4096, 4096) as i16;
                         let dy = (p.y - old.y).clamp(-4096, 4096) as i16;
                         if dx != 0 || dy != 0 {
@@ -184,10 +243,12 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     if !app.open && (app.cfg.auto || app.engine.cursor_peer().is_some()) {
                         let old = cursor();
-                        if old == p {
+                        if old == p && (app.engine.active() || app.engine.hidden()) {
                             return app.engine.hidden();
                         }
-                        return app.local_move(p, p.x - old.x, dragging(app.cfg.keyboard));
+                        let raw = h.hooks.as_ref().is_some_and(|hooks| hooks.edge_motion);
+                        let dx = app.engine.hook_dx(&app.route, p, old, raw);
+                        return app.local_move(p, dx, dragging(app.cfg.keyboard));
                     }
                     return false;
                 }
@@ -211,7 +272,7 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 };
                 app.pointer_action(input)
             });
-            if eaten == Some(true) {
+            if eaten.unwrap_or_else(|| busy_mouse(msg, data, p)) {
                 return 1;
             }
         }
@@ -266,7 +327,10 @@ fn mouse_input(flags: u32, data: u32, x: i32, y: i32) -> bool {
 }
 fn place(point: Point) -> bool {
     // Never acknowledge an async or clipped jump at the start of a session.
-    unsafe { SetCursorPos(point.x, point.y) != 0 && cursor() == point }
+    PLACING.with(|v| v.set(Some(point)));
+    let placed = unsafe { SetCursorPos(point.x, point.y) != 0 && cursor() == point };
+    PLACING.with(|v| v.set(None));
+    placed
 }
 fn move_to(point: Point) -> bool {
     let metric = |n| unsafe { GetSystemMetrics(n) };
@@ -346,11 +410,12 @@ pub fn apply(op: Effect) -> bool {
                 }
                 SetCursor(null_mut());
             }
-            PARKED.with(|v| v.set(true));
+            PARKED.with(|v| v.set(Some(p)));
             true
         }
         Effect::Unpark => {
-            PARKED.with(|v| v.set(false));
+            PARKED.with(|v| v.set(None));
+            RELEASES.with(|v| v.set(0));
             let hwnd = PARK.with(Cell::get);
             if !hwnd.is_null() {
                 unsafe {

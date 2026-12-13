@@ -54,8 +54,12 @@ fn staged_windows_update() {
 #[ignore = "Verifies a published Windows preview from any build host without installing"]
 fn public_windows_downloads() {
     let feed = get(RELEASES, 2 * 1024 * 1024).unwrap();
-    let v = latest_for(&feed, "0.1.3", windows_file).unwrap().unwrap();
+    let v = latest_for(&feed, "0.1.4", windows_file).unwrap().unwrap();
     assert_eq!(v, CURRENT);
+    assert_eq!(
+        latest_for(&feed, "0.1.3", windows_file).unwrap().as_deref(),
+        Some(CURRENT)
+    );
     assert!(latest_for(&feed, CURRENT, windows_file).unwrap().is_none());
     for suffix in WINDOWS_ASSETS {
         let name = format!("SkyGlide-{v}-{suffix}");

@@ -363,21 +363,44 @@ impl Engine {
         self.pressure = None;
         self.legacy_dx = 0;
     }
-    // On Windows, absolute hook coordinates stop changing at the desktop
-    // limit. Request relative mouse motion only while at a usable edge.
-    #[cfg(windows)]
+    // Windows may clamp a mouse move before the hook sees any change in
+    // position. Arm relative motion before contact, even on a fresh session.
+    #[cfg(any(windows, test))]
     pub fn needs_edge_motion(&self, route: &Route) -> bool {
         route.auto
-            && route.edge_resistance
             && !self.active()
             && !self.hidden()
-            && self.last_local.is_some_and(|p| {
-                [-1, 1].into_iter().any(|dx| {
-                    self.screens
-                        .edge(p, dx)
-                        .is_some_and(|e| route.adjacent(route.me, e.side).is_some())
-                })
-            })
+            && route.row.len() > 1
+            && route.row.contains(&route.me)
+    }
+    #[cfg(any(windows, test))]
+    pub fn raw_edge_sample(&self, route: &Route, point: Point, dx: i32) -> bool {
+        dx != 0
+            && self.needs_edge_motion(route)
+            && (self.pressure.is_some()
+                || self
+                    .screens
+                    .edge(point, dx)
+                    .is_some_and(|edge| route.adjacent(route.me, edge.side).is_some()))
+    }
+    #[cfg(any(windows, test))]
+    pub fn hook_dx(&self, route: &Route, p: Point, previous: Point, raw: bool) -> i32 {
+        if self.active() || self.hidden() {
+            return p.x - previous.x;
+        }
+        // A hook can begin the wave even if both coordinates are already
+        // clamped. The first sample contributes zero travel. Once armed,
+        // only the relative path can add pressure at the same edge.
+        if raw && self.pressure.is_some() {
+            return 0;
+        }
+        if p == previous && self.pressure.is_none() && route.edge_resistance {
+            return [-1, 1]
+                .into_iter()
+                .find(|&dx| self.raw_edge_sample(route, p, dx))
+                .unwrap_or(0);
+        }
+        p.x - previous.x
     }
     fn push(&mut self, peer: Id, point: Point, side: Side, dx: i32, now: Instant) -> bool {
         if let Some(p) = &mut self.pressure {
@@ -682,6 +705,9 @@ impl Engine {
         if self.active() {
             return;
         }
+        // A proposed hook location may overshoot the desktop. Always use
+        // the same physical edge as the clipped cursor in a raw mouse event.
+        let p = self.screens.nearest(p).near(p);
         self.last_motion = Some(now);
         let last = self.last_local.replace(p);
         if !route.auto || drag || now < self.blocked_until {

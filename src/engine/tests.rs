@@ -27,6 +27,126 @@ fn resistant(me: Id) -> Route {
 }
 
 #[test]
+fn clipped_pointer_does_not_require_a_prior_hook_sample_to_enable_raw_input() {
+    let mut pc = new();
+    let mut r = resistant(B);
+    r.row = vec![A, B];
+    let at = Instant::now();
+    let edge = Point { x: 0, y: 400 };
+    // 0.1.4 skipped identical hook and OS coordinates and never enabled
+    // the relative input needed to detect the next push from the edge.
+    assert!(pc.needs_edge_motion(&r));
+    pc.local_move(&r, Point { x: 10, ..edge }, -3, false, at);
+    assert!(pc.needs_edge_motion(&r));
+    for step in 0..=20 {
+        if pc.raw_edge_sample(&r, edge, -8) {
+            pc.local_move(&r, edge, -8, false, at + Duration::from_millis(step * 10));
+        }
+    }
+    assert!(matches!(
+        pc.out.as_slice(),
+        [
+            Effect::Park(_),
+            Effect::Send(
+                A,
+                Msg::Enter {
+                    edge: Some(Edge {
+                        side: Side::Right,
+                        ..
+                    }),
+                    ..
+                }
+            )
+        ]
+    ));
+    assert!(!pc.needs_edge_motion(&r));
+}
+
+#[test]
+fn hook_overshoot_and_clipped_raw_samples_share_one_edge() {
+    let mut pc = new();
+    let r = resistant(B);
+    let t = Instant::now();
+    for i in 0..=20 {
+        let at = t + Duration::from_millis(i * 10);
+        let p = Point { x: 0, y: 370 };
+        let proposed = Point { x: -4, ..p };
+        let delta = pc.hook_dx(&r, proposed, p, true);
+        pc.local_move(&r, proposed, delta, false, at);
+        if pc.raw_edge_sample(&r, p, -5) {
+            pc.local_move(&r, p, -5, false, at);
+        }
+    }
+    assert_eq!(pc.peer, Some(A));
+    assert_eq!(pc.home, Point { x: 0, y: 370 });
+}
+
+#[test]
+fn identical_hook_coordinates_start_a_wave_but_only_new_relative_motion_can_cross() {
+    let mut pc = new();
+    pc.screens.0[0].w = 2560;
+    pc.screens.0[0].h = 1440;
+    let r = resistant(B);
+    let edge = Point { x: 0, y: 720 };
+    let t = Instant::now();
+    for i in 0..=20 {
+        let dx = pc.hook_dx(&r, edge, edge, true);
+        pc.local_move(&r, edge, dx, false, t + Duration::from_millis(i * 10));
+        let (cue, fraction) = pc.pressure().unwrap();
+        assert_eq!(cue.side, Side::Left);
+        assert_eq!(fraction, 0.);
+        assert!(pc.out.is_empty());
+    }
+    for i in 1..=8 {
+        let t = t + Duration::from_millis(200 + i * 10);
+        let proposed = Point { x: -45, ..edge };
+        let dx = pc.hook_dx(&r, proposed, edge, true);
+        pc.local_move(&r, proposed, dx, false, t);
+        assert!(pc.out.is_empty());
+        assert!(pc.raw_edge_sample(&r, edge, -10));
+        pc.local_move(&r, edge, -10, false, t);
+    }
+    assert!(pc.hidden() && pc.peer == Some(A));
+    assert_eq!(pc.home, edge);
+}
+
+#[test]
+fn raw_motion_stays_local_until_an_eligible_edge_and_cannot_echo() {
+    let mut pc = new();
+    let mut r = resistant(B);
+    r.row = vec![A, B];
+    let edge = Point { x: 0, y: 370 };
+    for (x, y, dx) in [
+        (10, 370, -12),
+        (0, 370, 0),
+        (0, 370, 1),
+        (0, 0, -4),
+        (1599, 370, 12),
+    ] {
+        assert!(!pc.raw_edge_sample(&r, Point { x, y }, dx));
+    }
+    r.auto = false;
+    assert!(!pc.raw_edge_sample(&r, edge, -10));
+    r.auto = true;
+    r.row.remove(0);
+    assert!(!pc.raw_edge_sample(&r, edge, -10));
+    r.row.insert(0, A);
+    let t = Instant::now();
+    pc.local_move(&r, edge, -10, true, t);
+    assert!(pc.out.is_empty() && pc.pressure().is_none());
+    r.edge_resistance = false;
+    assert!(pc.raw_edge_sample(&r, edge, -10));
+    pc.local_move(&r, edge, -10, false, t);
+    assert_eq!(pc.role, Role::Waiting);
+    pc.network(&r, A, Msg::ReadyExclusive(1), t, true);
+    assert!(!pc.raw_edge_sample(&r, edge, -10));
+    pc.network(&r, A, Msg::Handoff(1), t, true);
+    assert!(pc.hidden() && !pc.raw_edge_sample(&r, edge, -10));
+    let (_, receiving, _) = pair(true);
+    assert!(!receiving.raw_edge_sample(&r, edge, -10));
+}
+
+#[test]
 fn contact_or_waiting_never_crosses_but_a_continued_push_does() {
     for (host, destination, x, dir) in [(A, B, 1599, 1), (B, A, 0, -1)] {
         let mut e = new();
