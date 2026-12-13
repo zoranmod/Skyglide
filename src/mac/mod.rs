@@ -10,7 +10,7 @@ use crate::{
     ui::{self, anim, Panel},
 };
 use ffi::*;
-pub use input::apply;
+pub use input::{apply, check_input};
 use objc2::{
     class, define_class, msg_send,
     rc::{Allocated, Retained},
@@ -92,15 +92,15 @@ struct Host {
 struct Pulse {
     surface: Surface,
     fx: ui::ripple::Ripple,
-    start: Instant,
+    animation: ui::ripple::Animation,
 }
 impl Pulse {
-    fn new(cue: crate::engine::Cue) -> Option<Self> {
+    fn new(animation: ui::ripple::Animation) -> Option<Self> {
         if reduce_motion() {
             return None;
         }
         use ui::ripple::{Ripple, HEIGHT, WIDTH};
-        let fx = Ripple::new(cue, 2.);
+        let fx = Ripple::new(animation.cue, 2.);
         let (x, y) = fx.origin(WIDTH, HEIGHT);
         let surface = Surface::new_styled(
             Kind::Ripple,
@@ -121,14 +121,11 @@ impl Pulse {
         Some(Self {
             surface,
             fx,
-            start: Instant::now(),
+            animation,
         })
     }
-    fn frame(&mut self) -> bool {
-        if !self
-            .fx
-            .draw(&mut self.surface.buf, self.start.elapsed().as_secs_f32())
-        {
+    fn frame(&mut self, engine: &crate::engine::Engine) -> bool {
+        if !self.animation.frame(self.fx, &mut self.surface.buf, engine) {
             return false;
         }
         self.surface.invalidate(None);
@@ -206,8 +203,11 @@ impl Host {
     fn tick(&mut self) {
         self.refresh_input();
         self.app.tick();
-        if let Some(cue) = self.app.engine.cue.take() {
-            self.pulse = Pulse::new(cue);
+        if let Some(animation) = ui::ripple::Animation::next(
+            &mut self.app.engine,
+            self.pulse.as_ref().map(|p| &p.animation),
+        ) {
+            self.pulse = Pulse::new(animation);
             self.paint();
         }
         if self.app.dirty {
@@ -251,7 +251,10 @@ impl Host {
         }
     }
     fn paint(&mut self) {
-        let mut animating = self.pulse.as_mut().is_some_and(Pulse::frame);
+        let mut animating = self
+            .pulse
+            .as_mut()
+            .is_some_and(|p| p.frame(&self.app.engine));
         if !animating {
             self.pulse = None;
         }
@@ -359,10 +362,10 @@ impl Host {
     }
     fn click(&mut self, a: Action) {
         match self.app.click(a, input::cursor()) {
-            Command::Permissions(p) => {
+            Command::Permissions { permission, prompt } => {
                 self.close();
                 if self.app.needs_input() {
-                    input::request(p);
+                    input::request(permission, prompt);
                     self.last_check = None;
                     self.tick();
                 }

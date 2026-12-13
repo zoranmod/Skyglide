@@ -7,6 +7,7 @@ fn route(me: Id) -> Route {
         me,
         row: vec![A, B, C],
         auto: true,
+        edge_resistance: false,
         keyboard: true,
     }
 }
@@ -17,6 +18,194 @@ fn new() -> Engine {
         w: 1600,
         h: 900,
     }]))
+}
+fn resistant(me: Id) -> Route {
+    Route {
+        edge_resistance: true,
+        ..route(me)
+    }
+}
+
+#[test]
+fn contact_or_waiting_never_crosses_but_a_continued_push_does() {
+    for (host, destination, x, dir) in [(A, B, 1599, 1), (B, A, 0, -1)] {
+        let mut e = new();
+        let r = resistant(host);
+        let p = Point { x, y: 300 };
+        let t = Instant::now();
+        e.local_move(&r, p, 900 * dir, false, t);
+        assert_eq!(e.pressure().unwrap().1, 0.);
+        assert!(e.out.is_empty() && !e.active() && e.cue.is_none());
+        e.local_move(&r, p, 500 * dir, false, t + Duration::from_millis(12));
+        assert!(e.pressure().unwrap().1 < 0.25);
+        e.tick(t + PUSH_IDLE + Duration::from_millis(12));
+        assert!(e.pressure().is_none() && e.out.is_empty());
+
+        let t = t + DOUBLE;
+        e.local_move(&r, p, 500 * dir, false, t);
+        e.local_move(&r, p, 40 * dir, false, t + Duration::from_millis(100));
+        assert_eq!(e.pressure().unwrap().1, 0.5);
+        let p = Point { x, y: 310 };
+        e.local_move(&r, p, 0, false, t + Duration::from_millis(115));
+        assert_eq!(e.pressure().unwrap().1, 0.5);
+        e.local_move(&r, p, 40 * dir, false, t + Duration::from_millis(200));
+        assert_eq!(e.peer, Some(destination));
+        assert!(matches!(
+            e.out[..],
+            [
+                Effect::Park(_),
+                Effect::Send(_, Msg::Enter { edge: Some(_), .. })
+            ]
+        ));
+        assert!(e.cue.is_none());
+        e.network(
+            &r,
+            destination,
+            Msg::ReadyWithHandoff(1),
+            t + Duration::from_millis(220),
+            true,
+        );
+        assert!(e.pressure().is_none() && e.sending());
+        assert_eq!(e.cue.unwrap().point, p);
+    }
+}
+
+#[test]
+fn pressure_does_not_survive_reversal_drag_click_escape_or_relayout() {
+    for mode in 0..9 {
+        let mut e = new();
+        let mut r = resistant(A);
+        let p = Point { x: 1599, y: 400 };
+        let start = Instant::now();
+        let t = start + Duration::from_millis(165);
+        e.local_move(&r, p, 99, false, start);
+        e.local_move(&r, p, 69, false, t);
+        assert!(e.pressure().unwrap().1 > 0.8);
+        match mode {
+            0 => e.local_move(&r, Point { x: 1598, ..p }, -1, false, t),
+            1 => e.local_move(&r, p, 77, true, t),
+            2 => {
+                assert!(!e.pointer_action(Input::Press(Held::Button(0), true), t));
+            }
+            3 => {
+                assert!(!e.pointer_action(Input::Scroll(0, 120), t));
+            }
+            4 => {
+                assert!(!e.escape(true, t));
+            }
+            5 => e.local_move(&r, Point { y: 435, ..p }, 0, false, t),
+            6 => e.stop(t),
+            7 => {
+                r.auto = false;
+                e.local_move(&r, p, 77, false, t);
+                r.auto = true;
+            }
+            _ => {
+                r.row.swap(1, 2);
+                e.local_move(&r, p, 77, false, t);
+                assert_eq!(e.pressure().unwrap().1, 0.);
+                r.row.swap(1, 2);
+            }
+        }
+        if mode != 8 {
+            assert!(e.pressure().is_none());
+        }
+        e.local_move(&r, p, 99, false, t + Duration::from_millis(100));
+        assert_eq!(e.pressure().unwrap().1, 0.);
+        assert!(e.out.is_empty() && !e.active());
+    }
+}
+
+#[test]
+fn pressure_only_on_connected_exits_and_never_on_manual_selection() {
+    let mut e = new();
+    let r = resistant(A);
+    let t = Instant::now();
+    for (x, y, dx) in [(0, 490, -18), (1599, 2, 12), (1599, 899, 42)] {
+        e.local_move(&r, Point { x, y }, dx, false, t);
+        assert!(e.pressure().is_none() && e.out.is_empty());
+    }
+    e.start(&r, C, None, Point::default(), t);
+    assert!(matches!(
+        e.out[..],
+        [Effect::Send(
+            C,
+            Msg::Enter {
+                edge: None,
+                push_edges: Some([true, false]),
+                ..
+            }
+        )]
+    ));
+}
+
+#[test]
+fn receiver_uses_source_preference_before_signalling_a_return() {
+    for enabled in [true, false] {
+        let (mut a, mut b) = (new(), new());
+        let t = Instant::now();
+        let mut r = route(A);
+        r.row.pop();
+        r.edge_resistance = enabled;
+        let mut other = route(B);
+        other.edge_resistance = !enabled;
+        a.start(&r, B, None, Point::default(), t);
+        let Effect::Send(B, offer) = a.out.pop().unwrap() else {
+            panic!()
+        };
+        b.network(&other, A, offer, t, true);
+        let Effect::Send(A, ok) = b.out.pop().unwrap() else {
+            panic!()
+        };
+        a.network(&r, B, ok, t, true);
+        b.out.clear();
+        b.network(&other, A, Msg::Input(1, Input::Move(-1500, 0)), t, true);
+        let later = t + Duration::from_millis(200);
+        if enabled {
+            assert_eq!(b.out, [Effect::Move(Point { x: 0, y: 450 })]);
+            assert_eq!(b.pressure().unwrap().1, 0.);
+            assert!(b.cue.is_none());
+            b.network(&other, A, Msg::Input(1, Input::Move(-80, 0)), later, true);
+        }
+        let Effect::Send(A, boundary @ Msg::Boundary(..)) = b.out.pop().unwrap() else {
+            panic!()
+        };
+        a.network(&r, B, boundary, later, true);
+        assert!(a.hidden() && a.sending());
+        b.network(&other, A, Msg::Handoff(1), later, true);
+        assert_eq!(b.out.pop(), Some(Effect::Send(A, Msg::Parked(1))));
+        a.network(&r, B, Msg::Parked(1), later, true);
+        assert!(!a.active() && !b.active());
+        assert!(b.pressure().is_none() && a.cue.unwrap().arriving && !b.cue.unwrap().arriving);
+    }
+}
+
+#[test]
+fn trackpad_return_from_legacy_receiver_also_needs_new_motion() {
+    let mut e = new();
+    let r = resistant(A);
+    let t = Instant::now();
+    e.start(&r, B, None, Point::default(), t);
+    e.network(&r, B, Msg::Ready(1), t, true);
+    let edge = Msg::Boundary(
+        1,
+        Edge {
+            side: Side::Left,
+            height: 32768,
+        },
+    );
+    e.forward(Input::Move(-900, 0));
+    e.network(&r, B, edge, t, true);
+    let t = t + Duration::from_millis(200);
+    e.network(&r, B, edge, t, true);
+    assert!(e.sending() && e.pressure().is_none());
+    e.forward(Input::Move(-50, 0));
+    e.network(&r, B, edge, t, true);
+    e.network(&r, B, edge, t, true);
+    assert!(e.sending());
+    e.forward(Input::Move(-30, 0));
+    e.network(&r, B, edge, t + Duration::from_millis(12), true);
+    assert!(!e.active() && e.cue.unwrap().arriving);
 }
 fn pair(keys: bool) -> (Engine, Engine, Instant) {
     let mut a = new();
@@ -39,6 +228,138 @@ fn pair(keys: bool) -> (Engine, Engine, Instant) {
     b.out.clear();
     (a, b, t)
 }
+
+fn sent(e: &mut Engine, to: Id) -> Msg {
+    let Effect::Send(id, m) = e.out.pop().expect("outgoing message") else {
+        panic!("expected an outgoing message")
+    };
+    assert_eq!(id, to);
+    m
+}
+
+#[test]
+fn repeated_round_trips_keep_one_pointer_at_the_scaled_edge() {
+    for (source, dest, dir, x, entry) in [(A, B, 1, 1599, -1916), (B, A, -1, 0, -5)] {
+        let (mut a, mut b) = (new(), new());
+        b.screens.0[0] = Screen {
+            x: -1920,
+            y: -100,
+            w: 1920,
+            h: 1080,
+        };
+        let (r, other) = (resistant(source), resistant(dest));
+        let mut t = Instant::now();
+        for cycle in 1..=100 {
+            let y = 10 + (cycle * 113 % 880) as i32;
+            let p = Point { x, y };
+            let moved = |dx| Msg::Input(cycle, Input::Move(dx, 0));
+            a.local_move(&r, p, dir, false, t);
+            assert!(a.pressure().is_some() && !a.hidden());
+            t += Duration::from_millis(200);
+            a.local_move(&r, p, dir * 100, false, t);
+            let enter = sent(&mut a, dest);
+            assert_eq!(a.out, [Effect::Park(Point { x: x - dir * 32, y })]);
+            assert!(a.hidden());
+            b.network(&other, source, enter, t, true);
+            let ok = sent(&mut b, source);
+            assert_eq!(ok, Msg::ReadyExclusive(cycle));
+            let q = b.cursor;
+            assert_eq!(q.x, entry);
+            assert!((q.y + 100 - (y * 1079 + 449) / 899).abs() <= 1);
+            assert_eq!(b.out.first(), Some(&Effect::Warp(q)));
+            a.network(&r, dest, ok, t, true);
+            assert!(a.hidden() && !b.hidden());
+            a.out.clear();
+            b.out.clear();
+            // A stale event and a spurious half-screen warp immediately
+            // after entry must not become a click or a relative move.
+            b.network(
+                &other,
+                source,
+                Msg::Input(cycle - 1, Input::Press(Held::Button(0), true)),
+                t,
+                true,
+            );
+            b.network(&other, source, moved(dir as i16 * 960), t, true);
+            assert!(b.out.is_empty() && b.cursor == q);
+            b.network(&other, source, moved(dir as i16 * 8), t, true);
+            assert_eq!(b.cursor.x, entry + dir * 8);
+            b.network(&other, source, moved(dir as i16 * -20), t, true);
+            t += Duration::from_millis(200);
+            b.network(&other, source, moved(dir as i16 * -100), t, true);
+            let boundary = sent(&mut b, source);
+            a.network(&r, dest, boundary, t, true);
+            a.network(&r, dest, boundary, t, true);
+            assert_eq!(sent(&mut a, dest), Msg::Handoff(cycle));
+            assert!(a.pointer_action(Input::Press(Held::Button(0), true), t));
+            assert!(a.forward(Input::Move(400, 0)));
+            assert!(a.out.is_empty() && a.hidden());
+            b.network(&other, source, Msg::Handoff(cycle), t, true);
+            assert!(a.hidden() && b.hidden());
+            let parked = sent(&mut b, source);
+            assert_eq!(b.out.last(), Some(&Effect::Park(b.cursor)));
+            a.network(&r, dest, Msg::Parked(cycle - 1), t, true);
+            assert!(a.hidden() && a.out.is_empty());
+            a.network(&r, dest, parked, t, true);
+            a.network(&r, dest, parked, t, true);
+            assert!(!a.hidden() && b.hidden());
+            assert!(a.pointer_action(Input::Press(Held::Button(0), false), t));
+            assert_eq!(
+                a.out,
+                [Effect::Warp(Point { x: x - dir * 4, y }), Effect::Unpark]
+            );
+            a.out.clear();
+            b.out.clear();
+            t += DOUBLE;
+        }
+    }
+}
+
+#[test]
+fn grant_requires_matching_peer_and_request_and_expires_even_with_pings() {
+    let (mut a, _, t) = pair(true);
+    a.network(&route(A), B, Msg::Handoff(1), t, true);
+    a.out.clear();
+    a.network(&route(A), B, Msg::Parked(1), t, true);
+    assert!(a.hidden() && a.out.is_empty());
+    let t = t + DOUBLE;
+    for _ in 0..4 {
+        a.local_move(&route(A), Point { x: 42, y: 42 }, 4, false, t);
+    }
+    assert_eq!(sent(&mut a, B), Msg::Claim(1));
+    a.network(&route(A), C, Msg::Parked(1), t, true);
+    a.network(&route(A), B, Msg::Parked(2), t, true);
+    assert!(a.hidden() && a.out.is_empty());
+    a.heartbeat(B, t + DOUBLE);
+    a.tick(t + TIMEOUT);
+    assert_eq!(a.out, [Effect::Send(B, Msg::Stop(1)), Effect::Unpark]);
+    assert!(!a.hidden() && a.cursor_peer().is_none());
+}
+
+#[test]
+fn simultaneous_motion_and_reentry_do_not_reveal_two_cursors() {
+    let (mut a, mut b, t) = pair(true);
+    let p = Point { x: 120, y: 400 };
+    b.local_move(&route(B), p, 1, false, t);
+    a.network(&route(A), B, sent(&mut b, A), t, true);
+    let t = t + DOUBLE;
+    a.local_move(&route(A), p, 1, false, t);
+    b.local_move(&route(B), p, 1, false, t);
+    b.network(&route(B), A, sent(&mut a, B), t, true);
+    assert_eq!(sent(&mut b, A), Msg::Busy(1));
+    a.network(&route(A), B, Msg::Busy(1), t, true);
+    assert!(a.hidden() && !b.hidden());
+    let t = t + DOUBLE;
+    a.local_move(&route(A), p, 1, false, t);
+    b.local_move(&route(B), Point { x: 0, ..p }, -1, false, t);
+    let claim = sent(&mut a, B);
+    a.network(&route(A), B, sent(&mut b, A), t, true);
+    b.network(&route(B), A, claim, t, true);
+    b.network(&route(B), A, sent(&mut a, B), t, true);
+    a.network(&route(A), B, Msg::Parked(1), t, true);
+    assert!(b.sending() && b.hidden() && !a.hidden());
+    assert_eq!(a.role, Role::Receiver);
+}
 #[test]
 fn ignores_corners_internal_seams_and_drag() {
     let mut a = new();
@@ -60,7 +381,7 @@ fn ignores_corners_internal_seams_and_drag() {
         Instant::now(),
     );
     assert!(matches!(
-        a.out[0],
+        a.out[1],
         Effect::Send(
             B,
             Msg::Enter {
@@ -88,8 +409,8 @@ fn two_esc_presses_never_escape_to_an_app() {
             a.out[..],
             [
                 Effect::Send(B, Msg::Stop(1)),
-                Effect::Unpark,
-                Effect::Warp(_)
+                Effect::Warp(_),
+                Effect::Unpark
             ]
         ));
         assert!(!a.escape(true, t));
@@ -156,6 +477,9 @@ fn stale_and_foreign_messages_are_ignored() {
             edge: None,
             keyboard: true,
             auto: true,
+            handoff: true,
+            exclusive: false,
+            push_edges: None,
         },
         t,
         true,
@@ -217,11 +541,21 @@ fn both_edges_animate_only_after_successful_handoff() {
                 .out
                 .iter()
                 .find_map(|out| match out {
-                    Effect::Send(_, m @ Msg::Stop(_)) => Some(*m),
+                    Effect::Send(_, m @ Msg::Handoff(_)) => Some(*m),
                     _ => None,
                 })
                 .unwrap();
             b.network(&route(dest), source, stop, t, true);
+            assert!(a.hidden() && b.hidden());
+            assert_eq!(b.out.pop(), Some(Effect::Send(source, Msg::Parked(1))));
+            a.network(&route(source), dest, Msg::Parked(1), t, true);
+            assert!(a
+                .out
+                .ends_with(&[Effect::Warp(Point { x: x - dir, y: 340 }), Effect::Unpark]));
+            assert_eq!(
+                b.out.last(),
+                Some(&Effect::Park(Point { x: entry, y: 340 }))
+            );
             assert_eq!(
                 a.cue.take(),
                 Some(Cue {
@@ -266,9 +600,17 @@ fn returns_or_traverses_a_third_screen() {
             panic!()
         };
         a.network(&route(A), B, m, t, true);
+        if destination.is_none() {
+            assert!(a.sending() && a.hidden());
+            b.network(&route(B), A, Msg::Handoff(1), t, true);
+            assert_eq!(b.out.pop(), Some(Effect::Send(A, Msg::Parked(1))));
+            a.network(&route(A), B, Msg::Parked(1), t, true);
+        }
         assert_eq!(a.peer, destination);
         if destination.is_none() {
-            assert_eq!(a.out.last(), Some(&Effect::Warp(Point { x: 1595, y: 450 })))
+            assert!(a
+                .out
+                .ends_with(&[Effect::Warp(Point { x: 1595, y: 450 }), Effect::Unpark]))
         } else {
             assert!(a.cue.is_none());
             a.network(&route(A), C, Msg::Ready(2), t, true);
@@ -296,10 +638,235 @@ fn cannot_enter_when_panel_is_open() {
             edge: None,
             keyboard: false,
             auto: true,
+            handoff: true,
+            exclusive: false,
+            push_edges: None,
         },
         Instant::now(),
         false,
     );
     assert_eq!(a.role, Role::Local);
     assert_eq!(a.out, [Effect::Send(B, Msg::Stop(8))]);
+}
+
+#[test]
+fn first_physical_motion_takes_over_and_drops_late_input() {
+    let (mut a, mut b, t) = pair(true);
+    let mut r = route(B);
+    r.auto = false;
+    let key = Held::Key(42);
+    let button = Held::Button(0);
+    for k in [key, button] {
+        b.network(&r, A, Msg::Input(1, Input::Press(k, true)), t, true);
+    }
+    b.out.clear();
+    // Vertical-only movement on the receiving machine, even in manual mode.
+    b.local_move(&r, Point { x: 800, y: 460 }, 0, false, t);
+    assert_eq!(b.role, Role::Local);
+    assert_eq!(
+        b.out,
+        [
+            Effect::Send(A, Msg::Handoff(1)),
+            Effect::Press(button, false),
+            Effect::Press(key, false),
+        ]
+    );
+    b.out.clear();
+    for input in [
+        Input::Move(12, 0),
+        Input::Press(button, true),
+        Input::Scroll(0, 120),
+    ] {
+        b.network(&r, A, Msg::Input(1, input), t, true);
+    }
+    assert!(!b.pointer_action(Input::Press(button, true), t));
+    assert!(b.out.is_empty());
+    for (id, epoch) in [(B, 0), (C, 1)] {
+        a.network(&route(A), id, Msg::Handoff(epoch), t, true);
+        assert!(a.sending() && a.out.is_empty());
+    }
+    a.network(&route(A), B, Msg::Handoff(1), t, true);
+    assert_eq!(a.out, [Effect::Park(a.home)]);
+    assert!(!a.sending() && !a.forward(Input::Move(10, 0)));
+    assert_eq!(a.cursor_peer(), Some(B));
+    a.out.clear();
+    a.local_move(&route(A), Point { x: 1599, y: 456 }, 7, false, t + DOUBLE);
+    assert_eq!(a.out, [Effect::Send(B, Msg::Claim(1))]);
+    assert!(a.hidden() && !b.hidden());
+    // B is still holding a local button. A must not steal a drag.
+    b.network(&r, A, Msg::Claim(1), t + DOUBLE, true);
+    assert_eq!(b.out.pop(), Some(Effect::Send(A, Msg::Busy(1))));
+    a.network(&route(A), B, Msg::Busy(1), t + DOUBLE, true);
+    assert!(!b.pointer_action(Input::Press(button, false), t + DOUBLE));
+    let t = t + DOUBLE * 2;
+    a.out.clear();
+    a.local_move(&route(A), Point { x: 1599, y: 456 }, 7, false, t);
+    assert_eq!(a.out.pop(), Some(Effect::Send(B, Msg::Claim(1))));
+    b.network(&r, A, Msg::Claim(1), t, true);
+    assert_eq!(
+        b.out,
+        [
+            Effect::Park(Point { x: 800, y: 460 }),
+            Effect::Send(A, Msg::Parked(1))
+        ]
+    );
+    a.network(&route(A), B, Msg::Parked(1), t, true);
+    assert_eq!(a.out, [Effect::Unpark]);
+    assert!(!a.hidden() && b.hidden());
+}
+
+#[test]
+fn hidden_idle_pointer_has_a_single_safe_exit() {
+    for exit in 0..5 {
+        let (mut a, _, t) = pair(true);
+        a.network(&route(A), B, Msg::Handoff(1), t, true);
+        a.out.clear();
+        match exit {
+            0 => {
+                let b = Held::Button(0);
+                assert!(a.pointer_action(Input::Press(b, true), t));
+                assert!(a.pointer_action(Input::Press(b, false), t));
+                assert!(a.pointer_action(Input::Press(b, true), t));
+            }
+            1 => {
+                a.heartbeat(B, t + DOUBLE);
+                a.tick(t + TIMEOUT);
+                assert!(a.out.is_empty());
+                a.tick(t + TIMEOUT + DOUBLE);
+            }
+            2 => {
+                assert!(a.escape(true, t));
+                assert!(a.escape(false, t));
+            }
+            3 => assert!(a.pointer_action(Input::Scroll(0, 120), t)),
+            _ => a.stop(t),
+        }
+        a.stop(t);
+        assert_eq!(a.out, [Effect::Send(B, Msg::Stop(1)), Effect::Unpark]);
+        assert_eq!(a.cursor_peer(), None);
+    }
+}
+
+#[test]
+fn releasing_a_forwarded_drag_does_not_wake_or_click_the_old_desktop() {
+    let (mut a, _, t) = pair(true);
+    let button = Held::Button(0);
+    assert!(a.pointer_action(Input::Press(button, true), t));
+    a.network(&route(A), B, Msg::Handoff(1), t, true);
+    a.out.clear();
+    assert!(a.pointer_action(Input::Press(button, false), t));
+    assert!(a.out.is_empty());
+    assert_eq!(a.cursor_peer(), Some(B));
+    a.local_move(&route(A), Point { x: 8, y: 14 }, 2, false, t);
+    assert!(a.out.is_empty() && a.hidden());
+    a.local_move(&route(A), Point { x: 9, y: 14 }, 1, false, t + DOUBLE);
+    assert_eq!(a.out.pop(), Some(Effect::Send(B, Msg::Claim(1))));
+    a.network(&route(A), B, Msg::Parked(1), t + DOUBLE, true);
+    assert_eq!(a.out, [Effect::Unpark]);
+    assert!(!a.pointer_action(Input::Press(button, true), t));
+    assert!(!a.pointer_action(Input::Press(button, false), t));
+}
+
+#[test]
+fn reentry_warps_before_revealing_at_scaled_height() {
+    let (mut a, mut b, t) = pair(true);
+    a.screens.0[0] = Screen {
+        x: -1920,
+        y: -100,
+        w: 1920,
+        h: 1080,
+    };
+    a.network(&route(A), B, Msg::Handoff(1), t, true);
+    b.local_move(&route(B), Point { x: 900, y: 225 }, 3, false, t);
+    a.out.clear();
+    b.out.clear();
+    let t = t + DOUBLE;
+    b.local_move(&route(B), Point { x: 0, y: 225 }, -5, false, t);
+    let Effect::Send(A, enter) = b.out.pop().unwrap() else {
+        panic!()
+    };
+    a.network(&route(A), B, enter, t, true);
+    assert_eq!(
+        a.out,
+        [
+            Effect::Warp(Point { x: -5, y: 170 }),
+            Effect::Unpark,
+            Effect::Send(B, Msg::ReadyExclusive(2)),
+        ]
+    );
+    a.out.clear();
+    a.network(
+        &route(A),
+        B,
+        Msg::Input(2, Input::Press(Held::Button(0), true)),
+        t,
+        true,
+    );
+    assert_eq!(a.out, [Effect::Press(Held::Button(0), true)]);
+}
+
+#[test]
+fn cancellation_and_pending_click_do_not_park_the_pointer() {
+    let (_, mut b, t) = pair(true);
+    b.network(&route(B), A, Msg::Input(1, Input::Move(-900, 0)), t, true);
+    b.out.clear();
+    b.network(&route(B), A, Msg::Stop(1), t, true);
+    assert!(b.out.is_empty() && b.cue.is_none());
+    assert_eq!(b.cursor_peer(), None);
+    b.start(&route(B), A, None, Point::default(), t + DOUBLE);
+    b.out.clear();
+    assert!(!b.pointer_action(Input::Press(Held::Button(0), true), t + DOUBLE));
+    b.network(&route(B), A, Msg::ReadyWithHandoff(2), t + DOUBLE, true);
+    assert_eq!(b.out, [Effect::Send(A, Msg::Stop(2))]);
+    assert!(!b.active());
+}
+
+#[test]
+fn legacy_peers_only_receive_legacy_replies() {
+    #[derive(Deserialize)]
+    enum Legacy {
+        Enter {
+            epoch: u64,
+            edge: Option<Edge>,
+            keyboard: bool,
+            auto: bool,
+        },
+    }
+    let (mut a, mut b) = (new(), new());
+    let t = Instant::now();
+    a.start(&route(A), B, None, Point::default(), t);
+    let Effect::Send(B, offer) = a.out.pop().unwrap() else {
+        panic!()
+    };
+    let Legacy::Enter {
+        epoch,
+        edge,
+        keyboard,
+        auto,
+    } = serde_json::from_slice(&serde_json::to_vec(&offer).unwrap()).unwrap();
+    assert_eq!((epoch, edge, keyboard, auto), (1, None, true, true));
+    a.network(&route(A), B, Msg::Ready(1), t, true);
+    a.out.clear();
+    a.network(
+        &route(A),
+        B,
+        Msg::Boundary(
+            1,
+            Edge {
+                side: Side::Left,
+                height: 25000,
+            },
+        ),
+        t,
+        true,
+    );
+    assert_eq!(a.out[0], Effect::Send(B, Msg::Stop(1)));
+
+    let legacy =
+        serde_json::from_str(r#"{"Enter":{"epoch":2,"edge":null,"keyboard":true,"auto":true}}"#)
+            .unwrap();
+    b.network(&route(B), A, legacy, t, true);
+    assert_eq!(b.out.pop(), Some(Effect::Send(A, Msg::Ready(2))));
+    b.local_move(&route(B), Point { x: 804, y: 450 }, 4, false, t);
+    assert_eq!(b.out.pop(), Some(Effect::Send(A, Msg::Stop(2))));
 }

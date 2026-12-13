@@ -51,6 +51,7 @@ impl Permission {
 pub enum Action {
     Select(Id),
     Auto,
+    EdgeResistance,
     Keyboard,
     Settings,
     Back,
@@ -78,7 +79,10 @@ pub enum Command {
     Close,
     Quit,
     #[cfg(any(target_os = "macos", test))]
-    Permissions(Permission),
+    Permissions {
+        permission: Permission,
+        prompt: bool,
+    },
 }
 
 struct Pairing {
@@ -121,6 +125,7 @@ impl App {
             me: cfg.me,
             row: vec![cfg.me],
             auto: cfg.auto,
+            edge_resistance: cfg.edge_resistance,
             keyboard: cfg.keyboard,
         };
         Self {
@@ -197,7 +202,9 @@ impl App {
         })
     }
     fn refresh(&mut self) {
+        self.engine.cancel_pressure();
         self.route.auto = self.cfg.auto;
+        self.route.edge_resistance = self.cfg.edge_resistance;
         self.route.keyboard = self.cfg.keyboard;
         self.route.row = self
             .cfg
@@ -228,9 +235,10 @@ impl App {
     }
     pub fn show(&mut self) {
         // Input sharing never grants access to local pairing or device settings.
-        if self.engine.active() {
+        if self.engine.cursor_peer().is_some() {
             self.stop()
         }
+        self.engine.cancel_pressure();
         self.page = Page::Home;
         self.open = true;
         self.dirty = true;
@@ -270,6 +278,10 @@ impl App {
             }
             Action::Auto => {
                 cfg.auto = !cfg.auto;
+                self.save(cfg);
+            }
+            Action::EdgeResistance => {
+                cfg.edge_resistance = !cfg.edge_resistance;
                 self.save(cfg);
             }
             Action::Keyboard => {
@@ -392,8 +404,14 @@ impl App {
             Action::Permissions(p)
                 if self.input == InputStatus::Needs(p) && !self.network_failed =>
             {
-                self.requested = Some(p);
-                return Command::Permissions(p);
+                // A second click should go to Settings without asking macOS
+                // to present the same prompt again. set_input clears this on
+                // a new permission, a successful check or disconnection.
+                let prompt = self.requested.replace(p) != Some(p);
+                return Command::Permissions {
+                    permission: p,
+                    prompt,
+                };
             }
             Action::Quit => {
                 self.stop();
@@ -459,7 +477,7 @@ impl App {
                         self.save(cfg);
                     }
                 }
-                if self.engine.peer == Some(id) {
+                if self.engine.cursor_peer() == Some(id) {
                     self.stop()
                 }
                 let _ = link.tx.try_send(Msg::Ping);
@@ -479,7 +497,7 @@ impl App {
                 if self.links.get(&id).is_some_and(|s| s.serial == serial) {
                     self.links.remove(&id);
                     self.refresh();
-                    if self.engine.peer == Some(id) {
+                    if self.engine.cursor_peer() == Some(id) {
                         self.stop()
                     }
                 }
@@ -491,7 +509,7 @@ impl App {
                 if now.saturating_duration_since(at) > Duration::from_millis(800) {
                     self.links.remove(&id);
                     self.refresh();
-                    if self.engine.peer == Some(id) {
+                    if self.engine.cursor_peer() == Some(id) {
                         self.stop()
                     }
                     return;
@@ -543,7 +561,7 @@ impl App {
                 self.refresh();
                 if self
                     .engine
-                    .peer
+                    .cursor_peer()
                     .is_some_and(|id| !self.links.contains_key(&id))
                 {
                     self.stop()
@@ -566,16 +584,30 @@ impl App {
         }
         eat
     }
-    pub fn local_move(&mut self, p: Point, dx: i32, drag: bool) {
-        if self.open || self.input != InputStatus::Ready || self.engine.active() {
-            return;
+    pub fn local_move(&mut self, p: Point, dx: i32, drag: bool) -> bool {
+        if self.open || self.input != InputStatus::Ready {
+            return false;
         }
+        let hidden = self.engine.hidden();
+        let preview = self.engine.pressure().is_some();
         self.engine
             .local_move(&self.route, p, dx, drag, Instant::now());
-        if self.engine.active() {
+        if !preview && self.engine.pressure().is_some() && self.access.is_some() {
+            // Schedule the first frame outside the OS input callback.
+            platform::wake();
+        }
+        if !self.engine.out.is_empty() {
             self.dirty = true;
             self.flush()
         }
+        hidden || self.engine.hidden()
+    }
+    pub fn pointer_action(&mut self, input: Input) -> bool {
+        let role = self.engine.role;
+        let eat = self.engine.pointer_action(input, Instant::now());
+        self.dirty |= role != self.engine.role;
+        self.flush();
+        eat
     }
     pub fn forward(&mut self, input: Input) -> bool {
         let eat = self.engine.forward(input);
@@ -590,6 +622,15 @@ impl App {
         let mut failed = false;
         for effect in queue.drain(..) {
             match effect {
+                // Never transfer control after a failed park or placement.
+                Effect::Send(
+                    _,
+                    Msg::Enter { .. }
+                    | Msg::Ready(_)
+                    | Msg::ReadyWithHandoff(_)
+                    | Msg::ReadyExclusive(_)
+                    | Msg::Parked(_),
+                ) if failed => {}
                 Effect::Send(id, m) => {
                     if !self
                         .links
@@ -598,7 +639,7 @@ impl App {
                     {
                         self.links.remove(&id);
                         self.refresh();
-                        failed |= self.engine.peer == Some(id);
+                        failed |= self.engine.cursor_peer() == Some(id);
                     }
                 }
                 op => {
@@ -612,7 +653,7 @@ impl App {
         if failed {
             self.engine.cue = None;
         }
-        if failed && self.engine.active() {
+        if failed && self.engine.cursor_peer().is_some() {
             self.engine.stop(Instant::now());
             self.warning = Some("Control returned to this computer.");
             self.dirty = true;

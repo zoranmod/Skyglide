@@ -2,16 +2,16 @@
 
 Share a mouse between Windows PCs and Macs on a private local network. Turn **Keyboard follows mouse** on when you want to type on the other computer too.
 
-**0.1.3 · development preview.** [All downloads](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.3). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
+**Windows 0.1.4 · macOS 0.1.3 · development previews.** [All releases](https://github.com/zoranmod/Skyglide/releases). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
 
 ## Install
 
 Quit any running copy on the computer you are upgrading. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — [Download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.3/SkyGlide-0.1.3-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.4** and **Install 0.1.4 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.4/SkyGlide-0.1.4-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
 - **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.3/SkyGlide-0.1.3-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
-The preview has no Windows publisher certificate or Apple notarization. The Mac app is ad hoc signed and the PKG is unsigned. Your operating system may block opening it. Check the source before running software. Keep system protections enabled.
+Windows 0.1.4 uses the signed in-app update channel and has no Windows publisher certificate. The published 0.1.3 Mac app is ad hoc signed, its PKG is unsigned and neither has Apple notarization. Your operating system may block opening these packages. Keep system protections enabled.
 
 ## Set up
 
@@ -24,6 +24,16 @@ The preview has no Windows publisher certificate or Apple notarization. The Mac 
 Pair each additional computer directly with the computers whose mouse you want to use. Each source keeps its own layout, with up to six computers in a row including itself. Its own monitors keep their operating system layout. SkyGlide skips offline computers and ignores screen corners and active drags.
 
 Drop inside the row to save the order. Press Esc during a drag or drop outside the row to cancel it. You can also select a screen and use the left and right keys. A brief blue ripple accompanies automatic crossings. It follows input and respects the system's reduced motion setting.
+
+### Switching between a trackpad and a second mouse
+
+**Settings → Edge resistance** is on by default in builds from this source. With **Auto switch** on, touching a connected edge starts a small blue wave. Keep pushing outward for at least 180 ms to cross. The initial impact does not count toward the push. Pausing for 300 ms, backing away, clicking or scrolling clears it. Turn resistance off to switch immediately at the edge. Selecting a computer in the panel still switches directly.
+
+The computer with the physical mouse or trackpad sets resistance in both directions when both apps are updated. An older computer can still connect, but its own physical mouse can leave its screen immediately and its app cannot draw the pressure preview. Reduced motion hides the animation without changing how much movement you need.
+
+In builds from this source, moving the receiving computer's own pointer returns control to that computer. It releases any forwarded buttons and keys and ignores late input from the previous session. Crossing at an edge preserves the pointer's relative height. Manual selection in the panel starts at the center.
+
+For coordinated hiding, check the build label at the bottom of **Settings** on both computers. After an automatic return or a change of mouse, the hidden computer waits for the other computer to hide its pointer before showing its own. A brief pause prevents accidental switching when both mice are moving. A drag keeps control until the button is released. A first click on a hidden desktop requests control without activating anything underneath. Losing the connection restores local control. On macOS, another foreground app can keep drawing the cursor, so SkyGlide also parks its tip at the far right edge. Older versions can connect but do not support the full handoff.
 
 To remove a computer, open **Settings**, select its screen, then the × next to the rename control and **Remove**. Removing it on either side prevents reconnecting. Clear the old entry on the other side too before pairing again.
 
@@ -50,7 +60,8 @@ Your display names, preferences, device keys and pairings live in a single per-u
 
 - **Windows** — Run SkyGlide as a normal user. Opening it again brings back the panel. If the icon is hidden, open the arrow by the clock and drag SkyGlide onto the taskbar. If Windows asks, allow your private network only. Elevated windows and the secure desktop are outside the scope of this preview.
 - **macOS** — Open the copy in Applications and allow Local Network for pairing. When connected to a paired computer, click the warning in the SkyGlide panel to request mouse and keyboard event access. On macOS 27.0–27.2.x look under **Privacy & Security → Device Control and Data Access**. On earlier systems the pane is called **Accessibility**. From 27.3, follow the system prompt for event control under **System & App Protection Override** and limit access to the apps you need. Only grant input access to a build you trust. SkyGlide does not require Full Disk Access or Screen Recording.
-- **If a Mac permission looks enabled but the warning remains** — Quit SkyGlide from the menu bar. Remove only the SkyGlide entry from the indicated permission list, then add the installed copy from Applications with **+**. Reopen that same copy. The ad hoc signature changes between builds, so macOS can retain an entry for a different copy. If SkyGlide asks for **Input Monitoring**, review that permission separately. [Apple's permission guide](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac) and [macOS 27.3 privacy changes](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes).
+- **If a Mac permission looks enabled but the warning remains** — An enabled entry can refer to an older signature. Switching it off and on can leave the old signature in place. If you trust the installed copy, quit SkyGlide, select its name in the affected list, use **−** to remove only that entry, then **+** to add **Applications → SkyGlide**. Confirm the system prompt and reopen that copy. On systems without these controls, follow the system prompt. See [Apple's signing guide](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) and [macOS 27.3 privacy changes](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes).
+- **If the mouse works but keys or double Esc do not** — Check **Input Monitoring** separately. macOS can allow mouse events while filtering out key presses and releases. Only approve keyboard access for an app you trust.
 - **Keys** — The destination layout determines the characters. Windows Ctrl corresponds to Mac Command. Media keys and trackpad gestures are outside the current scope.
 - **Network** — The two machines must be able to discover each other over local IPv4. SkyGlide uses UDP and TCP port 47919. Guest Wi-Fi, client isolation and firewalls can prevent pairing. No cloud service or Skyshot installation is required.
 
@@ -58,7 +69,7 @@ Your display names, preferences, device keys and pairings live in a single per-u
 
 SkyGlide uses a distinct device identity, a Noise XX connection via [snow](https://docs.rs/snow/) and a user-confirmed comparison for new peers. Reconnects check the paired public key. The private configuration is protected with user DPAPI on Windows and a user-only file on macOS. Discovery exposes a stable device identifier to nearby computers. Pair only with computers you trust.
 
-The app does not keep a typing history, share clipboard contents or transfer screen images. Windows samples the area under its own panel in memory for the glass material. The Mac does not sample the screen. Losing the active session releases the tracked buttons and keys. A physical click on the receiving computer also takes back control.
+The app does not keep a typing history, share clipboard contents or transfer screen images. Windows samples the area under its own panel in memory for the glass material. The Mac does not sample the screen. Losing the active session releases the tracked buttons and keys. A physical click or movement on the receiving computer also takes back control.
 
 ## Build
 
@@ -69,7 +80,11 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-The Windows binary is `target/release/skyglide.exe`. For Windows Setup, install Inno Setup 6 and run `windows\build-installer.ps1` after the release build. For the Mac app and ZIP, run `sh mac/bundle.sh` on a Mac. For a universal package install both Apple Darwin targets with rustup and add `--universal`. Run `sh mac/installer.sh` after the universal build to make the PKG.
+The Windows binary is `target/release/skyglide.exe`. For Windows Setup, install Inno Setup 6 and run `windows\build-installer.ps1` after the release build.
+
+On macOS, use the same signing identity on every build. For local development with one Apple Development identity in Keychain, run `SKYGLIDE_SIGN="Apple Development" sh mac/bundle.sh`. If several identities match, use the full identity or certificate hash from `security find-identity -v -p codesigning`. For a universal package install both Apple Darwin targets with rustup and add `--universal`. Run `sh mac/installer.sh` after the universal build to make the PKG.
+
+`SKYGLIDE_SIGN=-` explicitly selects ad hoc signing for disposable tests. Its identity can change on every build. See [checking input access](docs/TESTING.md#check-macos-input-access) for the diagnostic included in builds from this source.
 
 The optional `cargo test preview -- --ignored` renders sample panels under `target/previews`. The test fixtures use fictional computers. See [hardware checks](docs/TESTING.md).
 

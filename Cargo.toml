@@ -1,6 +1,6 @@
 [package]
 name = "skyglide"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 description = "One mouse and an optional shared keyboard across nearby computers"
 license = "GPL-3.0-or-later"

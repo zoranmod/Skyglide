@@ -34,8 +34,14 @@ pub struct Settings {
     pub me: Id,
     pub row: Vec<Peer>,
     pub auto: bool,
+    #[serde(default = "default_resistance")]
+    pub edge_resistance: bool,
     pub keyboard: bool,
     pub theme: u8,
+}
+
+fn default_resistance() -> bool {
+    true
 }
 
 pub fn dir() -> PathBuf {
@@ -86,6 +92,7 @@ impl Settings {
             private: kp.private.try_into().map_err(|_| invalid())?,
             row: vec![local],
             auto: true,
+            edge_resistance: default_resistance(),
             keyboard: false,
             theme: 1,
         })

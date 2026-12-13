@@ -9,6 +9,14 @@ Use two unlocked computers with local input available. Leave applications contai
 - [ ] Arrange the row on each device. Close both panels. Cross both ways from the PC, then use the Mac as the physical source.
 - [ ] Drag across two slots, cancel with Esc, release outside the row, then save by dropping inside it. Reopen settings and check the order. Check that names and icons follow each computer. Test a long name and an offline computer.
 - [ ] Cross in both directions. Verify that the edge effect appears at the handoff height, does not take focus and stops with reduced motion enabled. Check that no effect remains after a disconnect.
+- [ ] With **Edge resistance** on, touch a connected edge and stop. Check that a short push shows a growing wave and never switches on a timer. Back away, scroll, click or pause for at least 300 ms and verify the next contact starts fresh. A flick lasting less than 180 ms should stay local. Push continuously to transition into the normal ripple. Verify with a trackpad and a physical Windows mouse at low and high sensitivity.
+- [ ] On Windows, push again after coming to rest exactly at the edge. The next outward movements must still count. Test both edges, both physical sources, and the return from a receiving screen. Confirm there is no preview on a side with no neighbour.
+- [ ] Disable resistance. Compare instant switching with the previous build. With Auto switch off, check that selecting a destination from the panel bypasses resistance. Reopen the app to check that the new preference persists and existing device order is unchanged.
+- [ ] With a Mac to the left and a PC to the right, use the Mac trackpad to enter and return at 25%, 50% and 75% height. Repeat from the PC mouse. Look for a duplicate cursor, a flash at screen center, or a full pointer left over an icon. Check the far right edge of the Mac while another app is frontmost.
+- [ ] Move the receiving computer's own mouse or trackpad vertically. Click in an empty test document. Confirm only that computer responds. Repeat during a drag and with automatic switching off. Try a fresh crossing after takeover.
+- [ ] Verify matching test labels at the bottom of Settings. On Windows, start the labelled build with an older copy still running and check the prompt to quit that copy first.
+- [ ] Repeat at least 20 round trips per source. After a return, pause briefly and move the idle mouse. Repeat with just a click. The first click should reveal the pointer without activating an item. Confirm the next click works. Move both mice at once and try taking over during a local drag. Check that only the visible desktop responds. Disconnect while idle and verify the local cursor returns.
+- [ ] Repeat each direction against the published 0.1.3 build. Pairing and basic control should still work. Coordinated hiding during takeover needs the new code at both ends.
 - [ ] Repeat between two Windows PCs. Try a third paired computer with the middle one online and offline.
 - [ ] Test the outside left and right edges at different heights. Test internal monitor seams, negative coordinates, corners, 125% and 150% scaling and Retina. Try dragging a window to an edge.
 - [ ] Verify manual switching with Auto switch off. Test left, right and middle click, double click, scrolling and dragging within one destination.
@@ -23,3 +31,21 @@ Use two unlocked computers with local input available. Leave applications contai
 - [ ] During a session, revoke event access. Confirm SkyGlide returns to local control and will not resume without permission. Check that leaving a permission prompt without approval never marks input ready.
 
 The automated tests exercise a loopback connection and a simulated desktop. They cannot establish cross-machine latency, system permission behaviour or physical cursor movement.
+
+On an idle, unlocked Mac, run `cargo test --locked native_cursor_returns_after_parking -- --ignored` to briefly park and restore the real pointer. This opt-in check verifies coordinates and balanced calls. Inspect visibility separately with the other computer connected.
+
+## Check macOS input access
+
+Use a build from this source that includes `--check-input`. Launch it through LaunchServices so macOS evaluates the installed bundle. This mode exits before opening preferences, pairing data, or network connections. It never requests a grant or sends an event.
+
+```sh
+report=$(mktemp)
+open -n -g -W --stdout "$report" /Applications/SkyGlide.app --args --check-input
+cat "$report"
+```
+
+- `post=false` means Core Graphics denied event posting. SkyGlide skips the tap and keeps control local.
+- `post=true tap=true` means macOS enabled the session tap. Check keyboard access separately. On macOS 27.2.1 a tap can be active with `listen=false` and still lack both key-down and key-up events. Verify double Esc before relying on it.
+- If the status is `Needs(InputMonitoring)` or the tap is missing key events, review Input Monitoring. Retest with a fresh process after updating a grant.
+
+The diagnostic creates a temporary tap only if posting is allowed and drops it without running the event loop. It cannot test a physical handoff. For a release upgrade, verify the same access again after installing the next build signed with the same identity. Repeated clicks on an unchanged permission should take the user back to Settings without requesting the same grant again.

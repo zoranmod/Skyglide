@@ -24,7 +24,25 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
+fn build_name() -> String {
+    let name = concat!("SkyGlide ", env!("CARGO_PKG_VERSION"));
+    match option_env!("SKYGLIDE_BUILD_LABEL") {
+        Some(label) if !label.is_empty() => format!("{name} · {label}"),
+        _ => name.into(),
+    }
+}
+
 fn main() {
+    // LaunchServices should run this as the signed app, even alongside an
+    // existing instance. Never open the lock, devices file or network here.
+    #[cfg(target_os = "macos")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--check-input")
+    {
+        mac::check_input();
+        return;
+    }
     if let Err(error) = run() {
         platform::error(&format!("SkyGlide could not start.\n{error}"))
     }

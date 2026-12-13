@@ -14,7 +14,9 @@ grep -q 'install-location="/Applications"' target/package-check/Application.pkg/
 sudo /usr/sbin/installer -pkg "$pkg" -target /
 pkgutil --pkg-info com.zoranmod.skyglide.pkg
 codesign --verify --strict "$app"
-lipo "$app/Contents/MacOS/SkyGlide" -verify_arch arm64 x86_64
+for arch in arm64 x86_64; do
+    lipo "$app/Contents/MacOS/SkyGlide" -verify_arch "$arch"
+done
 test -x "$app/Contents/MacOS/SkyGlide"
 diff -r target/SkyGlide.app "$app"
 test ! -e "$HOME/Library/Application Support/SkyGlide/devices.v1"

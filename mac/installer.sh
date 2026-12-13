@@ -8,7 +8,10 @@ version=$(plutil -extract CFBundleShortVersionString raw -o - "$plist")
 [ "$version" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" ]
 [ "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" = com.zoranmod.skyglide ]
 codesign --verify --strict "$app"
-lipo "$app/Contents/MacOS/SkyGlide" -verify_arch arm64 x86_64
+# Some versions of lipo treat the second architecture as another input file.
+for arch in arm64 x86_64; do
+    lipo "$app/Contents/MacOS/SkyGlide" -verify_arch "$arch"
+done
 work=$(mktemp -d "$PWD/target/installer.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/root" "$work/resources"

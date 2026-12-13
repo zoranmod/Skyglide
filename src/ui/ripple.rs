@@ -1,11 +1,57 @@
 //! A small, independent surface at the seam. All distances here are logical
-//! pixels. Real input has already moved by the time this runs on the UI thread.
+//! pixels. Rendering never holds up the pointer or decides when to cross.
 use super::anim::ease_out;
-use crate::engine::{Cue, Side};
+use crate::engine::{Cue, Engine, Side};
+use std::time::Instant;
 
 pub const WIDTH: i32 = 80;
 pub const HEIGHT: i32 = 168;
 pub const DURATION: f32 = 0.32;
+
+// Both platforms reuse one surface while pressing. Only a confirmed
+// crossing starts the original time-based outgoing/arriving animation.
+pub struct Animation {
+    pub cue: Cue,
+    pressure: Option<f32>,
+    clock: Instant,
+}
+impl Animation {
+    pub fn next(engine: &mut Engine, current: Option<&Self>) -> Option<Self> {
+        let (cue, pressure) = if let Some(cue) = engine.cue.take() {
+            (cue, None)
+        } else {
+            let (cue, _) = engine.pressure()?;
+            if current.is_some_and(|a| a.pressure.is_some() && a.cue == cue) {
+                return None;
+            }
+            (cue, Some(0.12))
+        };
+        Some(Self {
+            cue,
+            pressure,
+            clock: Instant::now(),
+        })
+    }
+    pub fn frame(&mut self, fx: Ripple, buf: &mut [u8], engine: &Engine) -> bool {
+        let Some(strength) = &mut self.pressure else {
+            return fx.draw(buf, self.clock.elapsed().as_secs_f32());
+        };
+        let now = Instant::now();
+        let dt = now.duration_since(self.clock).as_secs_f32();
+        self.clock = now;
+        let target = engine
+            .pressure()
+            .filter(|(cue, _)| *cue == self.cue)
+            .map_or(0., |(_, fraction)| 0.23 + 0.77 * fraction);
+        let tau = if target == 0. { 0.036 } else { 0.018 };
+        *strength += (target - *strength) * (1. - (-dt / tau).exp());
+        if *strength < 0.01 {
+            return false;
+        }
+        fx.draw_pressure(buf, *strength);
+        true
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Ripple {
@@ -57,6 +103,15 @@ impl Ripple {
         } else {
             (1. - (t - 0.19).abs() * 4.).max(0.)
         };
+        self.band(buf, travel, energy, radius, depth, flare);
+        true
+    }
+    fn draw_pressure(self, buf: &mut [u8], strength: f32) {
+        let p = strength.clamp(0., 1.);
+        // At full pressure this is exactly the first outgoing ripple frame.
+        self.band(buf, 0., p.sqrt(), 20. + 12. * p, 14. * p, 0.24 * p);
+    }
+    fn band(self, buf: &mut [u8], travel: f32, energy: f32, radius: f32, depth: f32, flare: f32) {
         let step = WIDTH as f32 / self.w as f32;
         let w = self.w as usize;
         let right = self.cue.side == Side::Right;
@@ -100,7 +155,6 @@ impl Ripple {
                 ]);
             }
         }
-        true
     }
 }
 
@@ -108,6 +162,34 @@ impl Ripple {
 mod tests {
     use super::*;
     use crate::engine::Point;
+    #[test]
+    fn pressure_grows_into_the_original_departure_without_a_flash() {
+        for side in [Side::Left, Side::Right] {
+            for scale in [1., 1.25, 1.5, 2.] {
+                let fx = Ripple::new(
+                    Cue {
+                        point: Point::default(),
+                        side,
+                        arriving: false,
+                    },
+                    scale,
+                );
+                let mut buf = vec![0; (fx.w * fx.h * 4) as usize];
+                let mut energy = 0;
+                for p in [0.2, 0.5, 0.75, 1.] {
+                    fx.draw_pressure(&mut buf, p);
+                    let alpha: u64 = buf.as_chunks::<4>().0.iter().map(|px| px[3] as u64).sum();
+                    assert!(alpha > energy);
+                    energy = alpha;
+                }
+                let mut original = buf.clone();
+                assert!(fx.draw(&mut original, 0.));
+                assert!(buf == original);
+                fx.draw_pressure(&mut buf, 0.);
+                assert!(buf.iter().all(|&v| v == 0));
+            }
+        }
+    }
     #[test]
     fn bounded_mirrored_overlay_at_negative_origins() {
         for arriving in [false, true] {

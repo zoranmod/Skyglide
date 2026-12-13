@@ -2,7 +2,7 @@
 use super::{ffi::*, with_host};
 use crate::{
     app::{InputStatus, Permission},
-    engine::{Effect, Held, Input, Point, Role, Screen, Screens},
+    engine::{Effect, Held, Input, Point, Screen, Screens},
     keys,
 };
 use objc2_foundation::NSPoint;
@@ -37,6 +37,7 @@ thread_local! {
     static BUTTONS:Cell<u32>=const{Cell::new(0)};
     static FLAGS:Cell<u64>=const{Cell::new(0)};
     static HIDDEN:Cell<bool>=const{Cell::new(false)};
+    static PARKED:Cell<Option<Point>>=const{Cell::new(None)};
     static LOCATION:Cell<Option<Point>>=const{Cell::new(None)};
     static LAST:RefCell<Option<(Instant,Point,u8,i64)>>=const{RefCell::new(None)};
 }
@@ -52,7 +53,21 @@ pub fn can_post() -> bool {
     unsafe { CGPreflightPostEventAccess() }
 }
 
-pub fn request(permission: Permission) {
+/// One-shot diagnostic for the installed bundle. No requests, event posting
+/// or run loop. Drop the tap as soon as we know whether it could be enabled.
+pub fn check_input() {
+    let posting = can_post();
+    let listening = unsafe { CGPreflightListenEventAccess() };
+    let active = posting && Tap::new().is_some_and(|tap| tap.active());
+    let state = classify(posting, active, posting_permission, || listening);
+    println!(
+        "{} pid={} post={posting} listen={listening} tap={active} status={state:?}",
+        crate::build_name(),
+        std::process::id()
+    );
+}
+
+pub fn request(permission: Permission, prompt: bool) {
     // Called only by a click on the pending permission. Recheck before
     // requesting it because the user may have changed it in another window.
     use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
@@ -60,13 +75,17 @@ pub fn request(permission: Permission) {
     unsafe {
         let pane = match permission {
             Permission::InputMonitoring => {
-                if !can_post() || CGPreflightListenEventAccess() || CGRequestListenEventAccess() {
+                if !can_post()
+                    || CGPreflightListenEventAccess()
+                    || (prompt && CGRequestListenEventAccess())
+                {
                     return;
                 }
                 "?Privacy_ListenEvent"
             }
             p => {
-                if p != posting_permission() || can_post() || CGRequestPostEventAccess() {
+                if p != posting_permission() || can_post() || (prompt && CGRequestPostEventAccess())
+                {
                     return;
                 }
                 // The old Accessibility link can point to a different
@@ -223,6 +242,8 @@ impl Tap {
 }
 impl Drop for Tap {
     fn drop(&mut self) {
+        apply(Effect::Unpark);
+        LOCATION.with(|l| l.set(None));
         TAP.with(|p| p.set(null()));
         unsafe {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), self.source, kCFRunLoopCommonModes);
@@ -251,8 +272,17 @@ extern "C" fn event(_: Ref, kind: u32, e: Ref, _: *mut c_void) -> Ref {
         }
         return e;
     }
-    if e.is_null() || unsafe { CGEventGetIntegerValueField(e, USER_DATA) } == TAG {
+    if e.is_null() {
         return e;
+    }
+    if unsafe { CGEventGetIntegerValueField(e, USER_DATA) } == TAG {
+        // A previously posted move can still be queued when we park.
+        // Do not let it move the pointer back over the old desktop.
+        return if matches!(kind, 5..=7 | 27) && PARKED.with(Cell::get).is_some() {
+            null()
+        } else {
+            e
+        };
     }
     let suppress = with_host(|host| unsafe {
         let app = &mut host.app;
@@ -265,8 +295,15 @@ extern "C" fn event(_: Ref, kind: u32, e: Ref, _: *mut c_void) -> Ref {
                 }
                 return true;
             }
-            let drag = kind != 5 || CGEventGetFlags(e) & 0x1e0000 != 0;
-            app.local_move(position(e), dx as i32, drag);
+            if dx != 0 || dy != 0 {
+                let drag = kind != 5 || CGEventGetFlags(e) & 0x1e0000 != 0;
+                let parked = PARKED.with(Cell::get);
+                let hidden = app.local_move(parked.unwrap_or_else(|| position(e)), dx as i32, drag);
+                LOCATION.with(|l| l.set(None));
+                // Motion measured at a parking point must never move a
+                // local pointer while the peer grants or retains control.
+                return hidden || parked.is_some();
+            }
             return false;
         }
         if matches!(kind, 10..=12) {
@@ -307,11 +344,7 @@ extern "C" fn event(_: Ref, kind: u32, e: Ref, _: *mut c_void) -> Ref {
             }
             _ => return false,
         };
-        if matches!(app.engine.role, Role::Receiver | Role::Waiting) {
-            app.stop();
-            return false;
-        }
-        app.forward(m)
+        app.pointer_action(m)
     });
     if suppress == Some(true) {
         null()
@@ -322,6 +355,77 @@ extern "C" fn event(_: Ref, kind: u32, e: Ref, _: *mut c_void) -> Ref {
 
 fn ns(p: Point) -> NSPoint {
     NSPoint::new(p.x as f64, p.y as f64)
+}
+// A background menu bar app may get success from CGDisplayHideCursor while
+// another app still draws a cursor. Keep its tip at the outermost right edge
+// without posting input, touching a hot corner, or taking keyboard focus.
+fn parking_point(screens: &Screens, y: i32) -> Option<Point> {
+    let display = screens.0.iter().max_by_key(|s| s.x + s.w)?;
+    let margin = 32.min((display.h - 1) / 2);
+    Some(Point {
+        x: display.x + display.w - 1,
+        y: y.clamp(display.y + margin, display.y + display.h - 1 - margin),
+    })
+}
+#[test]
+fn parking_avoids_seams_and_corners() {
+    let s = Screens(vec![
+        Screen {
+            x: -1920,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        },
+        Screen {
+            x: 0,
+            y: -200,
+            w: 1440,
+            h: 900,
+        },
+    ]);
+    for (y, expected) in [(-900, -168), (370, 370), (1079, 667)] {
+        assert_eq!(
+            parking_point(&s, y),
+            Some(Point {
+                x: 1439,
+                y: expected
+            })
+        );
+    }
+}
+#[test]
+#[ignore = "Moves the real Mac pointer briefly. Run on an idle, unlocked desktop."]
+fn native_cursor_returns_after_parking() {
+    let origin = cursor();
+    let expected = parking_point(&screens(), origin.y).unwrap();
+    let parked = apply(Effect::Park(origin));
+    let at_edge = cursor();
+    let takeover = apply(Effect::Park(origin));
+    let wake = apply(Effect::Unpark);
+    let after_wake = cursor();
+    let parked_again = apply(Effect::Park(origin));
+    let moved = apply(Effect::Warp(origin));
+    let shown = apply(Effect::Unpark);
+    let restored = cursor();
+    // Measure both entry edges before doing any assertions so a failed
+    // check cannot strand the user's cursor at the test location.
+    let desktop = screens();
+    let mut landed = true;
+    for (side, height) in [
+        (crate::engine::Side::Left, 16384),
+        (crate::engine::Side::Right, 49151),
+    ] {
+        let expected = desktop.arrive(Some(crate::engine::Edge { side, height }));
+        landed &= apply(Effect::Park(origin));
+        landed &= apply(Effect::Warp(expected));
+        landed &= apply(Effect::Unpark);
+        landed &= cursor() == expected;
+    }
+    let returned = apply(Effect::Warp(origin)) && cursor() == origin;
+    assert!(landed && returned);
+    assert!(parked && takeover && wake && parked_again && moved && shown);
+    assert!(!HIDDEN.with(Cell::get) && PARKED.with(Cell::get).is_none());
+    assert!(at_edge == expected && after_wake == origin && restored == origin);
 }
 unsafe fn post(e: Ref) -> bool {
     if e.is_null() {
@@ -337,18 +441,50 @@ pub fn apply(op: Effect) -> bool {
     unsafe {
         match op {
             Effect::Send(..) => unreachable!(),
-            Effect::Park(_) => {
-                let ok = CGDisplayHideCursor(CGMainDisplayID()) == 0;
-                HIDDEN.with(|v| v.set(ok));
+            Effect::Park(p) => {
+                // The second Park at takeover changes only the wake point.
+                if PARKED.with(Cell::get).is_some() {
+                    PARKED.with(|v| v.set(Some(p)));
+                    return true;
+                }
+                let Some(edge) = parking_point(&screens(), cursor().y) else {
+                    return false;
+                };
+                if !HIDDEN.with(Cell::get) {
+                    if CGDisplayHideCursor(CGMainDisplayID()) != 0 {
+                        return false;
+                    }
+                    HIDDEN.with(|v| v.set(true));
+                }
+                if CGWarpMouseCursorPosition(ns(edge)) != 0 {
+                    apply(Effect::Unpark);
+                    return false;
+                }
+                PARKED.with(|v| v.set(Some(p)));
+                LOCATION.with(|l| l.set(None));
                 true
             }
             Effect::Unpark => {
-                if HIDDEN.with(|v| v.replace(false)) {
-                    CGDisplayShowCursor(CGMainDisplayID());
+                let restored = PARKED
+                    .with(Cell::take)
+                    .is_none_or(|p| CGWarpMouseCursorPosition(ns(p)) == 0);
+                if HIDDEN.with(Cell::get) {
+                    if CGDisplayShowCursor(CGMainDisplayID()) != 0 {
+                        return false;
+                    }
+                    HIDDEN.with(|v| v.set(false));
                 }
-                true
+                restored
             }
             Effect::Warp(p) => {
+                if CGWarpMouseCursorPosition(ns(p)) != 0 {
+                    return false;
+                }
+                PARKED.with(|v| v.set(None));
+                LOCATION.with(|l| l.set(Some(p)));
+                true
+            }
+            Effect::Move(p) => {
                 let old = LOCATION.with(|l| l.replace(Some(p)));
                 let (t, b) = match BUTTONS.with(Cell::get).trailing_zeros() {
                     0 => (6, 0),

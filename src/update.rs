@@ -65,6 +65,9 @@ fn file(version: &str) -> String {
     format!("SkyGlide-{version}-{suffix}")
 }
 fn latest(bytes: &[u8], current: &str) -> Result<Option<String>> {
+    latest_for(bytes, current, file)
+}
+fn latest_for(bytes: &[u8], current: &str, package: fn(&str) -> String) -> Result<Option<String>> {
     let have = numbers(current).ok_or(INVALID)?;
     let list: Vec<Published> = serde_json::from_slice(bytes).map_err(|_| NETWORK)?;
     let next = list
@@ -81,7 +84,7 @@ fn latest(bytes: &[u8], current: &str) -> Result<Option<String>> {
                     .iter()
                     .any(|a| a.name == name && a.state == "uploaded")
             };
-            if !has(MANIFEST) || !has(&file(version)) {
+            if !has(MANIFEST) || !has(&package(version)) {
                 return None;
             }
             Some((n, version.to_owned()))
@@ -273,10 +276,10 @@ impl Updater {
         }
         let version = match (&self.status, step) {
             (Status::Verified(pkg), Step::Install) => {
-                if install(pkg).is_ok() {
+                let Err(message) = install(pkg) else {
                     return true;
-                }
-                self.status = Status::Failed(INSTALL);
+                };
+                self.status = Status::Failed(message);
                 return false;
             }
             (Status::Offer(v), Step::Download) => Some(v.clone()),
@@ -414,14 +417,46 @@ fn replace(
     }
     Ok(())
 }
-fn install(p: &Package) -> io::Result<()> {
-    if !p.signed.matches(&p.bytes) || p.signed.verify(&file(&p.version), KEY).is_err() {
+// The GitHub signature authenticates the download. macOS separately checks
+// the installed app's designated requirement when reusing input grants.
+#[cfg(target_os = "macos")]
+fn preserves_identity(installed: &Path, candidate: &Path) -> io::Result<bool> {
+    let current = Command::new("/usr/bin/codesign")
+        .args(["-d", "-r-"])
+        .arg(installed)
+        .output()?;
+    if !current.status.success() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let dest = target(&std::env::current_exe()?)?;
-    let parent = dest.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let requirements = String::from_utf8_lossy(&current.stdout);
+    for line in requirements.lines() {
+        // Legacy ad hoc builds have no reusable identity. Let them migrate
+        // to a signed release, subject to the normal package verification.
+        if line.starts_with("# designated => cdhash ") {
+            return Ok(true);
+        }
+        if let Some(requirement) = line.strip_prefix("designated => ") {
+            return Ok(Command::new("/usr/bin/codesign")
+                .args(["--verify", "--strict", "-R"])
+                .arg(format!("={requirement}"))
+                .arg(candidate)
+                .status()?
+                .success());
+        }
+    }
+    Err(io::ErrorKind::InvalidData.into())
+}
+
+fn install(p: &Package) -> Result<()> {
+    if !p.signed.matches(&p.bytes) || p.signed.verify(&file(&p.version), KEY).is_err() {
+        return Err(INVALID);
+    }
+    let dest = std::env::current_exe()
+        .and_then(|exe| target(&exe))
+        .map_err(|_| INSTALL)?;
+    let parent = dest.parent().ok_or(INSTALL)?;
     let mut random = [0; 8];
-    getrandom::getrandom(&mut random).map_err(|_| io::ErrorKind::Other)?;
+    getrandom::getrandom(&mut random).map_err(|_| INSTALL)?;
     let token = u64::from_le_bytes(random);
     let work = parent.join(format!(".SkyGlide-{token:x}"));
     let backup = parent.join(format!("SkyGlide-{CURRENT}-{token:x}.previous"));
@@ -431,8 +466,17 @@ fn install(p: &Package) -> io::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.recursive(false).create(&work)?;
-    let result = stage(&work, p).and_then(|new| replace(&dest, &new, &backup, restart));
+    builder
+        .recursive(false)
+        .create(&work)
+        .map_err(|_| INSTALL)?;
+    let result = stage(&work, p).map_err(|_| INSTALL).and_then(|new| {
+        #[cfg(target_os = "macos")]
+        if !preserves_identity(&dest, &new).map_err(|_| INVALID)? {
+            return Err("Signer changed. Install manually");
+        }
+        replace(&dest, &new, &backup, restart).map_err(|_| INSTALL)
+    });
     // This directory was created exclusively for our signed package. The
     // existing version and its backup are both outside it.
     let _ = fs::remove_dir_all(work);

@@ -2,6 +2,16 @@
 # Run on macOS with Xcode command line tools and a stable Rust toolchain.
 set -eu
 cd "$(dirname "$0")/.."
+# An ad hoc signature identifies just one binary. Never silently switch a
+# developer's next build to a different identity if signing isn't configured.
+if [ -z "${SKYGLIDE_SIGN:-}" ]; then
+    echo 'Set SKYGLIDE_SIGN to your signing identity (e.g. "Apple Development").' >&2
+    echo 'Use SKYGLIDE_SIGN=- only for disposable builds without persistent input access.' >&2
+    exit 1
+fi
+if [ "$SKYGLIDE_SIGN" = "-" ]; then
+    echo 'Ad hoc test build. macOS input permissions may be lost on replacement.' >&2
+fi
 export MACOSX_DEPLOYMENT_TARGET=13.0
 app=target/SkyGlide.app
 icons=target/SkyGlide.iconset
@@ -44,7 +54,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign "${SKYGLIDE_SIGN:--}" "$app"
+codesign --force --sign "$SKYGLIDE_SIGN" "$app"
 codesign --verify --strict "$app"
 ditto -c -k --keepParent "$app" target/SkyGlide-macOS.zip
 echo "Built $app and target/SkyGlide-macOS.zip"

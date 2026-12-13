@@ -61,15 +61,17 @@ def init():
         out.write(pub(key) + "\n")
 
 
-def sign(version, folder):
+def sign(version, folder, *, windows_only=False):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise SystemExit("Expected a numeric release version.")
     key = Ed25519PrivateKey.from_private_bytes(dpapi(SECRET.read_bytes(), False))
     if pub(key) != PUBLIC.read_text(encoding="ascii").strip():
         raise SystemExit("The public key does not match.")
     manifest = {}
-    for suffix in ("Windows-x64.exe", "macOS-Universal.zip", "Windows-x64.zip",
-                   "Windows-Setup.exe", "macOS-Installer.pkg"):
+    suffixes = ["Windows-x64.exe", "Windows-x64.zip", "Windows-Setup.exe"]
+    if not windows_only:
+        suffixes.extend(["macOS-Universal.zip", "macOS-Installer.pkg"])
+    for suffix in suffixes:
         name = f"SkyGlide-{version}-{suffix}"
         data = (folder / name).read_bytes()
         digest = hashlib.sha256(data).hexdigest()
@@ -85,7 +87,9 @@ def sign(version, folder):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--init"]:
         init()
+    elif len(sys.argv) == 4 and sys.argv[1] == "--windows-only":
+        sign(sys.argv[2], Path(sys.argv[3]), windows_only=True)
     elif len(sys.argv) == 3:
         sign(sys.argv[1], Path(sys.argv[2]))
     else:
-        raise SystemExit("Usage: sign_update.py VERSION DIRECTORY")
+        raise SystemExit("Usage: sign_update.py [--windows-only] VERSION DIRECTORY")

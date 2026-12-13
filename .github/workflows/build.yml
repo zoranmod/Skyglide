@@ -21,10 +21,15 @@ jobs:
           rustup default stable
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Test and build the universal application
+        # Hosted CI has no signing key. Only use this build for testing.
+        env:
+          SKYGLIDE_SIGN: "-"
         run: |
           cargo test --locked
           sh mac/bundle.sh --universal
-          lipo target/SkyGlide.app/Contents/MacOS/SkyGlide -verify_arch arm64 x86_64
+          for arch in arm64 x86_64; do
+            lipo target/SkyGlide.app/Contents/MacOS/SkyGlide -verify_arch "$arch"
+          done
           cargo test --locked check_mac_update_bundle -- --ignored
       - name: Build and test the Applications installer
         env:

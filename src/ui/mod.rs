@@ -172,7 +172,11 @@ impl Scene {
                 #[cfg(any(target_os = "macos", test))]
                 if let Permissions(permission) = a {
                     let hint = if app.requested == Some(permission) {
-                        "Re-add SkyGlide with + and reopen."
+                        if permission == crate::app::Permission::AppControl {
+                            "Select SkyGlide in System Settings."
+                        } else {
+                            "Use + to add the Applications copy."
+                        }
                     } else if permission == crate::app::Permission::InputMonitoring {
                         "Click to request input monitoring."
                     } else {
@@ -362,7 +366,7 @@ impl Scene {
                     y += 40.;
                 }
                 y += 10.;
-                v.parts.push(Card(y, 94.));
+                v.parts.push(Card(y, 150.));
                 v.text(24., y + 25., 68., "Theme", Font::Body, ink());
                 for (t, label) in [(1, "Light"), (0, "Dark"), (2, "OLED")]
                     .into_iter()
@@ -382,6 +386,20 @@ impl Scene {
                 v.text(24., y + 22., 200., "Start at login", Font::Body, ink());
                 v.parts.push(Toggle(y + 22., 2));
                 y += 44.;
+                v.parts.push(Line(24., y));
+                v.slots
+                    .push((EdgeResistance, [X + 2., y + 2., width - 4., 52.]));
+                v.text(24., y + 18., 236., "Edge resistance", Font::Body, ink());
+                v.text(
+                    24.,
+                    y + 37.,
+                    w - 96.,
+                    "Push past the edge to switch.",
+                    Font::Small,
+                    muted(),
+                );
+                v.parts.push(Toggle(y + 28., 3));
+                y += 56.;
                 y += 10.;
                 v.parts.push(Card(y, 40.));
                 let (caption, step) = app.updater.button();
@@ -407,7 +425,7 @@ impl Scene {
                     muted(),
                 );
                 y += 36.;
-                foot = format!("SkyGlide {}", env!("CARGO_PKG_VERSION"));
+                foot = crate::build_name();
             }
             Page::Pair => {
                 let (review, pending) = app.pair_view();
@@ -618,20 +636,24 @@ pub struct Panel {
     pub pressed: Option<Action>,
     hover_box: [Glide; 4],
     on: Glide,
-    toggles: [f32; 3],
-    goals: [f32; 3],
+    toggles: [f32; 4],
+    goals: [f32; 4],
     start: Instant,
     last: Instant,
     base: Option<Base>,
 }
 impl Panel {
-    pub fn new(a: &App, scale: f32) -> Self {
-        set_theme(a.cfg.theme);
-        let values = [
+    fn switches(a: &App) -> [f32; 4] {
+        [
             a.cfg.auto as u8 as f32,
             a.cfg.keyboard as u8 as f32,
             a.login as u8 as f32,
-        ];
+            a.cfg.edge_resistance as u8 as f32,
+        ]
+    }
+    pub fn new(a: &App, scale: f32) -> Self {
+        set_theme(a.cfg.theme);
+        let values = Self::switches(a);
         Self {
             scene: Scene::build(a),
             scale,
@@ -648,11 +670,7 @@ impl Panel {
     }
     pub fn sync(&mut self, a: &App) {
         set_theme(a.cfg.theme);
-        let next = [
-            a.cfg.auto as u8 as f32,
-            a.cfg.keyboard as u8 as f32,
-            a.login as u8 as f32,
-        ];
+        let next = Self::switches(a);
         if next != self.goals {
             self.last = Instant::now();
         }

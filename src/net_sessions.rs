@@ -147,12 +147,14 @@ fn two_approvals_reconnect_send_input_and_release() {
         me: a.me,
         row: vec![a.me, b.me],
         auto: true,
+        edge_resistance: false,
         keyboard: true,
     };
     let other = Route {
         me: b.me,
         row: r.row.clone(),
         auto: true,
+        edge_resistance: false,
         keyboard: true,
     };
     let send = |e: &mut Engine, l: &Link| {
@@ -174,6 +176,41 @@ fn two_approvals_reconnect_send_input_and_release() {
     process(&mut sender, &ra, &r);
     assert!(sender.sending());
     assert_eq!(receiver.role, Role::Receiver);
+    // Take over with the destination's physical mouse. The old source
+    // should stay hidden, ignore a stale click, and accept a new crossing.
+    let now = Instant::now();
+    receiver.local_move(&other, Point { x: 12, y: 720 }, 8, false, now);
+    assert!(!receiver.active());
+    let click = Input::Press(Held::Button(0), true);
+    assert!(sender.pointer_action(click, now));
+    send(&mut sender, &la);
+    send(&mut receiver, &lb);
+    receiver.out.clear();
+    process(&mut receiver, &rb, &other);
+    assert!(receiver.out.is_empty());
+    process(&mut sender, &ra, &r);
+    assert!(!sender.active());
+    assert!(matches!(sender.out.last(), Some(Effect::Park(_))));
+    assert!(sender.pointer_action(Input::Press(Held::Button(0), false), now));
+    sender.local_move(&r, Point { x: 1890, y: 540 }, -29, false, now);
+    assert!(sender.hidden() && !receiver.hidden());
+    thread::sleep(Duration::from_millis(300));
+    sender.local_move(&r, Point { x: 1890, y: 540 }, -29, false, Instant::now());
+    send(&mut sender, &la);
+    process(&mut receiver, &rb, &other);
+    assert!(sender.hidden() && receiver.hidden());
+    send(&mut receiver, &lb);
+    process(&mut sender, &ra, &r);
+    assert_eq!(sender.out.last(), Some(&Effect::Unpark));
+    assert!(!sender.hidden() && receiver.hidden());
+    receiver.out.clear();
+    thread::sleep(Duration::from_millis(300));
+    sender.local_move(&r, Point { x: 1919, y: 540 }, 29, false, Instant::now());
+    send(&mut sender, &la);
+    process(&mut receiver, &rb, &other);
+    send(&mut receiver, &lb);
+    process(&mut sender, &ra, &r);
+    assert!(sender.sending());
     for input in [
         Input::Move(87, -3),
         Input::Press(Held::Key(42), true),
@@ -187,7 +224,8 @@ fn two_approvals_reconnect_send_input_and_release() {
         receiver.out[..],
         [
             Effect::Warp(_),
-            Effect::Warp(Point { x: 91, .. }),
+            Effect::Unpark,
+            Effect::Move(Point { x: 91, .. }),
             Effect::Press(Held::Key(42), true),
             Effect::Press(Held::Button(0), true)
         ]

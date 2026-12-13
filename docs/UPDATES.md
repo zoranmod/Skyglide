@@ -8,3 +8,15 @@
 The verification key is in `assets/update.pub`. The private signing identity in `.signing/release.ed25519.dpapi` is protected by the Windows user profile. Keep a secure backup of the identity and the profile required to decrypt it. Changing the verification key requires a migration signed by the previous identity or a manual install. Never publish the private file or a device settings file.
 
 The update signature is separate from Authenticode or Apple notarization. The update path never changes system permissions or asks for administrator privileges. If a folder is read-only, install manually in a writable location.
+
+## Windows-only preview
+
+Use the Windows EXE, portable ZIP and Setup from the same verified CI run. Attach only those three files to a draft preview targeting the tested commit. On the original Windows signing profile, verify the filenames and hashes and run `python tools/sign_update.py --windows-only 0.1.4 PATH_TO_FOLDER` with the release version. Attach the generated `SkyGlide-updates.json` to the draft. Keep the private signing identity on the signing computer.
+
+Download the four draft files to `target/windows-update` and run `cargo test --locked staged_windows_update -- --ignored --nocapture`. Publish after verification and run `cargo test --locked public_windows_downloads -- --ignored --nocapture` to check the live feed and all Windows packages. The Mac updater skips releases without a Mac ZIP.
+
+## macOS identity across releases
+
+The hosted macOS job uses ad hoc signing for tests. Prepare public Mac packages with a consistent Developer ID Application identity on a signing machine. Set `SKYGLIDE_SIGN` for `sh mac/bundle.sh --universal` and `SKYGLIDE_INSTALLER_SIGN` to the Developer ID Installer identity for `sh mac/installer.sh`. Complete distribution signing and notarization before creating the update manifest. Keep Apple Development builds local.
+
+Run `cargo test --locked check_mac_update_bundle -- --ignored` on the signing machine. For a certificate-signed build the test also checks that a disposable ad hoc replacement is rejected. Before swapping bundles, the updater verifies the new app against the installed app's designated requirement. A deliberate change of signing identity requires a manual install and may need fresh approval from the user. Legacy ad hoc copies can migrate through the signed update channel.

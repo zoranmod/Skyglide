@@ -142,7 +142,16 @@ fn permission_rows_track_each_change_and_never_cover_network_errors() {
         app.set_input(InputStatus::Needs(p));
         panel.sync(&app);
         assert_eq!(position(&panel), Some(Action::Permissions(p)));
-        assert!(app.click(Action::Permissions(p), Point::default()) == Command::Permissions(p));
+        for prompt in [true, false] {
+            assert!(
+                app.click(Action::Permissions(p), Point::default())
+                    == Command::Permissions {
+                        permission: p,
+                        prompt
+                    }
+            );
+            app.set_input(InputStatus::Needs(p));
+        }
         panel.pressed = position(&panel);
     }
     app.network_failed = true;
@@ -302,6 +311,39 @@ fn rename_then_cancel_save_and_reset() {
             .label(),
         "Desktop"
     );
+}
+#[test]
+fn edge_resistance_migrates_and_toggles_without_changing_other_preferences() {
+    let mut app = example();
+    let mut legacy = serde_json::to_value(&app.cfg).unwrap();
+    legacy.as_object_mut().unwrap().remove("edge_resistance");
+    let migrated: Settings = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(migrated.edge_resistance && app.route.edge_resistance);
+    app.show();
+    app.click(Action::Settings, Point::default());
+    for scale in [1., 1.25, 1.5, 2.] {
+        let panel = Panel::new(&app, scale);
+        let x = (160. * scale) as i32;
+        let (w, h) = panel.size();
+        let y = (0..h)
+            .find(|&y| panel.hit(x, y) == Some(Action::EdgeResistance))
+            .unwrap();
+        assert_eq!(
+            panel.hit(
+                w - ((crate::ui::M + 42.) * scale) as i32,
+                y + (26. * scale) as i32
+            ),
+            Some(Action::EdgeResistance)
+        );
+    }
+    app.click(Action::EdgeResistance, Point::default());
+    assert!(!app.route.edge_resistance);
+    let restored: Settings =
+        serde_json::from_slice(&serde_json::to_vec(&app.cfg).unwrap()).unwrap();
+    assert!(!restored.edge_resistance);
+    let mut saved = serde_json::to_value(restored).unwrap();
+    saved.as_object_mut().unwrap().remove("edge_resistance");
+    assert!(saved == legacy);
 }
 #[test]
 fn local_preferences_and_pair_cancellation() {

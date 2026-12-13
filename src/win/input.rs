@@ -1,5 +1,5 @@
 use super::with_host;
-use crate::engine::{Effect, Held, Input, Point, Role, Screen, Screens};
+use crate::engine::{Effect, Held, Input, Point, Screen, Screens};
 use std::{
     cell::Cell,
     mem::{size_of, zeroed},
@@ -9,11 +9,15 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{
+        Input::{KeyboardAndMouse::*, *},
+        WindowsAndMessaging::*,
+    },
 };
 
 thread_local! {
     static PARK:Cell<HWND>=const{Cell::new(null_mut())};
+    static PARKED:Cell<bool>=const{Cell::new(false)};
 }
 const OURS: usize = 0x53474c44;
 pub fn cursor() -> Point {
@@ -61,6 +65,7 @@ pub fn screens() -> Screens {
 pub struct Hooks {
     mouse: HHOOK,
     keyboard: HHOOK,
+    edge_motion: bool,
 }
 impl Hooks {
     pub fn install() -> Option<Self> {
@@ -69,6 +74,7 @@ impl Hooks {
             let h = Self {
                 mouse: SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module, 0),
                 keyboard: SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), module, 0),
+                edge_motion: false,
             };
             if h.mouse.is_null() || h.keyboard.is_null() {
                 None
@@ -77,9 +83,32 @@ impl Hooks {
             }
         }
     }
+    pub fn track_edge(&mut self, hwnd: HWND, enabled: bool) -> bool {
+        if enabled == self.edge_motion {
+            return true;
+        }
+        // Generic desktop mouse only. Keep normal mouse messages enabled.
+        let device = RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: 2,
+            dwFlags: if enabled {
+                RIDEV_INPUTSINK
+            } else {
+                RIDEV_REMOVE
+            },
+            hwndTarget: if enabled { hwnd } else { null_mut() },
+        };
+        if unsafe { RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) } == 0 {
+            return false;
+        }
+        self.edge_motion = enabled;
+        true
+    }
 }
 impl Drop for Hooks {
     fn drop(&mut self) {
+        self.track_edge(null_mut(), false);
+        apply(Effect::Unpark);
         unsafe {
             if !self.mouse.is_null() {
                 UnhookWindowsHookEx(self.mouse);
@@ -91,9 +120,49 @@ impl Drop for Hooks {
     }
 }
 
+unsafe fn dragging(keyboard: bool) -> bool {
+    let down = |k: u16| GetAsyncKeyState(k as i32) < 0;
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
+        .into_iter()
+        .any(down)
+        || keyboard
+            && [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+                .into_iter()
+                .any(down)
+}
+
+pub unsafe fn edge_move(app: &mut crate::app::App, handle: LPARAM) {
+    if app.open || !app.engine.needs_edge_motion(&app.route) {
+        return;
+    }
+    let mut packet: RAWINPUT = zeroed();
+    let mut size = size_of::<RAWINPUT>() as u32;
+    let count = GetRawInputData(
+        handle as HRAWINPUT,
+        RID_INPUT,
+        (&mut packet as *mut RAWINPUT).cast(),
+        &mut size,
+        size_of::<RAWINPUTHEADER>() as u32,
+    );
+    if count != size_of::<RAWINPUT>() as u32 || packet.header.dwType != RIM_TYPEMOUSE {
+        return;
+    }
+    let m = packet.data.mouse;
+    if m.usFlags & MOUSE_MOVE_ABSOLUTE != 0 || m.ulExtraInformation == OURS as u32 || m.lLastX == 0
+    {
+        return;
+    }
+    // Never forward this extra delta. The ordinary hook handles all motion
+    // away from the edge and all input during an active session.
+    app.local_move(cursor(), m.lLastX, dragging(app.cfg.keyboard));
+}
+
 unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code >= 0 {
         let ev = &*(l as *const MSLLHOOKSTRUCT);
+        if w as u32 == WM_MOUSEMOVE && ev.dwExtraInfo == OURS && PARKED.with(Cell::get) {
+            return 1;
+        }
         if ev.flags & LLMHF_INJECTED == 0 && ev.dwExtraInfo != OURS {
             let eaten = with_host(|h| {
                 let app = &mut h.app;
@@ -113,17 +182,12 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                         return true;
                     }
-                    if !app.open && !app.engine.active() && app.cfg.auto {
-                        let down = |k: u16| GetAsyncKeyState(k as i32) < 0;
-                        let drag = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
-                            .into_iter()
-                            .any(down)
-                            || app.cfg.keyboard
-                                && [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
-                                    .into_iter()
-                                    .any(down);
+                    if !app.open && (app.cfg.auto || app.engine.cursor_peer().is_some()) {
                         let old = cursor();
-                        app.local_move(p, p.x - old.x, drag);
+                        if old == p {
+                            return app.engine.hidden();
+                        }
+                        return app.local_move(p, p.x - old.x, dragging(app.cfg.keyboard));
                     }
                     return false;
                 }
@@ -145,11 +209,7 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     ),
                     _ => return false,
                 };
-                if matches!(app.engine.role, Role::Receiver | Role::Waiting) {
-                    app.stop();
-                    return false;
-                }
-                app.forward(input)
+                app.pointer_action(input)
             });
             if eaten == Some(true) {
                 return 1;
@@ -204,7 +264,11 @@ fn mouse_input(flags: u32, data: u32, x: i32, y: i32) -> bool {
     };
     unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) == 1 }
 }
-fn warp(point: Point) -> bool {
+fn place(point: Point) -> bool {
+    // Never acknowledge an async or clipped jump at the start of a session.
+    unsafe { SetCursorPos(point.x, point.y) != 0 && cursor() == point }
+}
+fn move_to(point: Point) -> bool {
     let metric = |n| unsafe { GetSystemMetrics(n) };
     let unit = |v: i32, min, span| {
         let offset = v - metric(min);
@@ -220,7 +284,8 @@ fn warp(point: Point) -> bool {
 pub fn apply(op: Effect) -> bool {
     match op {
         Effect::Send(..) => unreachable!(),
-        Effect::Warp(p) => warp(p),
+        Effect::Warp(p) => place(p),
+        Effect::Move(p) => move_to(p),
         Effect::Press(Held::Key(scan), on) => {
             let flags = KEYEVENTF_SCANCODE
                 | if scan & 0x100 != 0 {
@@ -261,22 +326,31 @@ pub fn apply(op: Effect) -> bool {
             // A tiny non-activating window owns just the parked cursor. No
             // system cursor changes, clipping or global visibility settings.
             let hwnd = PARK.with(Cell::get);
-            if !hwnd.is_null() {
-                unsafe {
-                    SetWindowPos(
-                        hwnd,
-                        HWND_TOPMOST,
-                        p.x - 5,
-                        p.y - 5,
-                        11,
-                        11,
-                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                    );
-                }
+            if hwnd.is_null() {
+                return false;
             }
-            warp(p)
+            unsafe {
+                if SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    p.x - 5,
+                    p.y - 5,
+                    11,
+                    11,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                ) == 0
+                    || !place(p)
+                {
+                    ShowWindow(hwnd, SW_HIDE);
+                    return false;
+                }
+                SetCursor(null_mut());
+            }
+            PARKED.with(|v| v.set(true));
+            true
         }
         Effect::Unpark => {
+            PARKED.with(|v| v.set(false));
             let hwnd = PARK.with(Cell::get);
             if !hwnd.is_null() {
                 unsafe {
@@ -318,8 +392,7 @@ pub unsafe fn setup_park() {
         ins,
         null_mut(),
     );
-    if !hwnd.is_null() {
-        SetLayeredWindowAttributes(hwnd, 0, 1, LWA_ALPHA);
+    if !hwnd.is_null() && SetLayeredWindowAttributes(hwnd, 0, 1, LWA_ALPHA) != 0 {
         PARK.with(|v| v.set(hwnd))
     }
 }

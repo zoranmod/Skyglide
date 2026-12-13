@@ -65,6 +65,19 @@ pub fn wake() {
 pub fn activate_existing() {
     unsafe {
         let h = FindWindowW(wide(CLASS).as_ptr(), null_mut());
+        if option_env!("SKYGLIDE_BUILD_LABEL").is_some()
+            && FindWindowW(wide(CLASS).as_ptr(), wide(&crate::build_name()).as_ptr()).is_null()
+        {
+            let name = crate::build_name();
+            let msg = format!("Another copy of SkyGlide is running. Quit it from the system tray, then open {name} again.");
+            MessageBoxW(
+                null_mut(),
+                wide(&msg).as_ptr(),
+                wide(&name).as_ptr(),
+                MB_OK | MB_ICONINFORMATION,
+            );
+            return;
+        }
         if !h.is_null() {
             PostMessageW(h, OPEN, 0, 0);
         }
@@ -87,10 +100,14 @@ struct Pulse {
     hwnd: HWND,
     layer: Layer,
     fx: ui::ripple::Ripple,
-    start: Instant,
+    animation: ui::ripple::Animation,
 }
 impl Pulse {
-    unsafe fn new(cue: crate::engine::Cue) -> Option<Self> {
+    unsafe fn new(
+        animation: ui::ripple::Animation,
+        engine: &crate::engine::Engine,
+    ) -> Option<Self> {
+        let cue = animation.cue;
         let mut enabled: i32 = 1;
         SystemParametersInfoW(
             SPI_GETCLIENTAREAANIMATION,
@@ -133,17 +150,14 @@ impl Pulse {
             hwnd,
             layer,
             fx,
-            start: Instant::now(),
+            animation,
         };
-        pulse.frame();
+        pulse.frame(engine);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         Some(pulse)
     }
-    fn frame(&mut self) -> bool {
-        if !self
-            .fx
-            .draw(self.layer.bytes(), self.start.elapsed().as_secs_f32())
-        {
+    fn frame(&mut self, engine: &crate::engine::Engine) -> bool {
+        if !self.animation.frame(self.fx, self.layer.bytes(), engine) {
             return false;
         }
         let (x, y) = self.fx.origin(self.fx.w, self.fx.h);
@@ -334,8 +348,11 @@ impl Host {
         }
     }
     unsafe fn refresh(&mut self) {
-        if let Some(cue) = self.app.engine.cue.take() {
-            self.pulse = Pulse::new(cue);
+        if let Some(animation) = ui::ripple::Animation::next(
+            &mut self.app.engine,
+            self.pulse.as_ref().map(|p| &p.animation),
+        ) {
+            self.pulse = Pulse::new(animation, &self.app.engine);
             if self.pulse.is_some() && SetTimer(self.hwnd, RIPPLE, 15, None) == 0 {
                 self.pulse = None;
             }
@@ -355,6 +372,13 @@ impl Host {
                 InputStatus::Unavailable
             });
             SetTimer(self.hwnd, TICK, if self.watch { 50 } else { 500 }, None);
+        }
+        if let Some(hooks) = &mut self.hooks {
+            let at_edge = !self.app.open && self.app.engine.needs_edge_motion(&self.app.route);
+            if !hooks.track_edge(self.hwnd, at_edge) && at_edge {
+                self.app.warning = Some("Edge unavailable. Turn off edge resistance.");
+                self.app.engine.cancel_pressure();
+            }
         }
         if let Some(retry) = self.tray_retry {
             if Instant::now() >= retry {
@@ -410,6 +434,11 @@ impl Host {
             return Some(0);
         }
         match m {
+            WM_INPUT => {
+                input::edge_move(&mut self.app, l);
+                // Retain DefWindowProcW cleanup for foreground input.
+                return None;
+            }
             PUMP => {
                 POSTED.store(false, Ordering::Release);
                 self.app.tick();
@@ -420,7 +449,11 @@ impl Host {
                 self.refresh()
             }
             WM_TIMER if w == RIPPLE => {
-                if !self.pulse.as_mut().is_some_and(Pulse::frame) {
+                if !self
+                    .pulse
+                    .as_mut()
+                    .is_some_and(|p| p.frame(&self.app.engine))
+                {
                     self.pulse = None;
                     KillTimer(self.hwnd, RIPPLE);
                 }
@@ -631,7 +664,7 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             class.as_ptr(),
-            wide("SkyGlide").as_ptr(),
+            wide(&crate::build_name()).as_ptr(),
             WS_POPUP,
             0,
             0,

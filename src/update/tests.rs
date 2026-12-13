@@ -2,6 +2,68 @@ use super::*;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
 
+fn windows_file(version: &str) -> String {
+    format!("SkyGlide-{version}-Windows-x64.exe")
+}
+
+#[test]
+fn windows_preview_is_only_offered_to_windows_once_published_with_manifest() {
+    let mut release = json!({
+        "tag_name":"v0.1.4", "draft":true, "prerelease":true,
+        "assets":[{"name":windows_file("0.1.4"),"state":"uploaded"}]
+    });
+    let feed = |r: &serde_json::Value| serde_json::to_vec(&[r]).unwrap();
+    let offered = |r: &serde_json::Value| latest_for(&feed(r), "0.1.3", windows_file).unwrap();
+    assert!(offered(&release).is_none());
+    release["draft"] = json!(false);
+    assert!(offered(&release).is_none());
+    release["assets"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":MANIFEST,"state":"uploaded"}));
+    assert_eq!(offered(&release).as_deref(), Some("0.1.4"));
+    assert!(latest_for(&feed(&release), "0.1.3", |v| format!(
+        "SkyGlide-{v}-macOS-Universal.zip"
+    ))
+    .unwrap()
+    .is_none());
+    release["draft"] = json!(true);
+    assert!(offered(&release).is_none());
+}
+
+const WINDOWS_ASSETS: [&str; 3] = ["Windows-x64.exe", "Windows-x64.zip", "Windows-Setup.exe"];
+
+#[test]
+#[ignore = "Checks the signed Windows release staged in target/windows-update"]
+fn staged_windows_update() {
+    let dir = Path::new("target/windows-update");
+    let manifest = fs::read(dir.join(MANIFEST)).unwrap();
+    assert!(manifest.len() <= 16384);
+    let packages: HashMap<String, Signed> = serde_json::from_slice(&manifest).unwrap();
+    assert_eq!(packages.len(), WINDOWS_ASSETS.len());
+    for suffix in WINDOWS_ASSETS {
+        let name = format!("SkyGlide-{CURRENT}-{suffix}");
+        let signed = &packages[&name];
+        signed.verify(&name, KEY).unwrap();
+        assert!(signed.matches(&fs::read(dir.join(&name)).unwrap()));
+        println!("Verified {name} ({} bytes)", signed.size);
+    }
+}
+
+#[test]
+#[ignore = "Verifies a published Windows preview from any build host without installing"]
+fn public_windows_downloads() {
+    let feed = get(RELEASES, 2 * 1024 * 1024).unwrap();
+    let v = latest_for(&feed, "0.1.3", windows_file).unwrap().unwrap();
+    assert_eq!(v, CURRENT);
+    assert!(latest_for(&feed, CURRENT, windows_file).unwrap().is_none());
+    for suffix in WINDOWS_ASSETS {
+        let name = format!("SkyGlide-{v}-{suffix}");
+        let pkg = fetch_package(v.clone(), name.clone()).unwrap();
+        println!("Verified {name} ({} bytes)", pkg.bytes.len());
+    }
+}
+
 #[test]
 fn release_selection_follows_version_and_platform() {
     let make = |v: &str, draft: bool, preview: bool| {
@@ -185,5 +247,25 @@ fn check_mac_update_bundle() {
         target(&staged.join("Contents/MacOS/SkyGlide")).unwrap(),
         staged
     );
+    let original = Path::new("target/SkyGlide.app");
+    assert!(preserves_identity(original, &staged).unwrap());
+    // Only the disposable extracted copy is re-signed. A certificate-signed
+    // installation must reject this downgrade, even for the same bundle ID.
+    let signed = Command::new("/usr/bin/codesign")
+        .args(["-d", "-v"])
+        .arg(original)
+        .output()
+        .unwrap();
+    assert!(signed.status.success());
+    if !String::from_utf8_lossy(&signed.stderr).contains("Signature=adhoc") {
+        assert!(Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&staged)
+            .status()
+            .unwrap()
+            .success());
+        assert!(!preserves_identity(original, &staged).unwrap());
+        assert!(preserves_identity(&staged, original).unwrap());
+    }
     fs::remove_dir_all(&dir).unwrap();
 }
