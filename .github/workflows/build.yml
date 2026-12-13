@@ -26,6 +26,17 @@ jobs:
           sh mac/bundle.sh --universal
           lipo target/SkyGlide.app/Contents/MacOS/SkyGlide -verify_arch arm64 x86_64
           cargo test --locked check_mac_update_bundle -- --ignored
+      - name: Build and test the Applications installer
+        env:
+          SKYGLIDE_RUNNER: ${{ runner.environment }}
+        run: |
+          sh mac/installer.sh
+          sh mac/check-install.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SkyGlide-macOS-Installer
+          path: target/SkyGlide-macOS.pkg
+          if-no-files-found: error
       - uses: actions/upload-artifact@v6
         with:
           name: SkyGlide-macOS
@@ -40,6 +51,22 @@ jobs:
           persist-credentials: false
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: Build and test per-user Windows setup
+        env:
+          SKYGLIDE_RUNNER: ${{ runner.environment }}
+        run: |
+          $compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $compiler) -and -not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup unavailable' }
+          }
+          .\windows\build-installer.ps1
+          .\windows\check-install.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SkyGlide-Windows-Installer
+          path: target/SkyGlide-Setup.exe
+          if-no-files-found: error
       - uses: actions/upload-artifact@v6
         with:
           name: SkyGlide-Windows

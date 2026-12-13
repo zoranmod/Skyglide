@@ -68,7 +68,8 @@ def sign(version, folder):
     if pub(key) != PUBLIC.read_text(encoding="ascii").strip():
         raise SystemExit("The public key does not match.")
     manifest = {}
-    for suffix in ("Windows-x64.exe", "macOS-Universal.zip", "Windows-x64.zip"):
+    for suffix in ("Windows-x64.exe", "macOS-Universal.zip", "Windows-x64.zip",
+                   "Windows-Setup.exe", "macOS-Installer.pkg"):
         name = f"SkyGlide-{version}-{suffix}"
         data = (folder / name).read_bytes()
         digest = hashlib.sha256(data).hexdigest()
