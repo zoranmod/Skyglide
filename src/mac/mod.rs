@@ -1,5 +1,6 @@
 mod ffi;
 mod input;
+pub mod login;
 mod surface;
 pub mod text;
 use crate::{
@@ -91,6 +92,8 @@ struct Fly {
     surface: Surface,
     panel: Panel,
     x: f64,
+    left: f64,
+    right: f64,
     y: f64,
 }
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
@@ -194,6 +197,7 @@ impl Host {
             let (w, h) = f.panel.size();
             if (w, h) != (f.surface.w, f.surface.h) {
                 let scale = f.surface.scale;
+                f.x = (f.right - w as f64 / scale).max(f.left);
                 f.surface
                     .resize(f.x, f.y, w as f64 / scale, h as f64 / scale)
             }
@@ -216,7 +220,7 @@ impl Host {
     fn show(&mut self) {
         anim::set_reduced(reduce_motion());
         self.app.show();
-        let (x, y, k) = unsafe {
+        let (x, y, k, left) = unsafe {
             let button: Retained<AnyObject> = msg_send![&*self.item, button];
             let win: Option<Retained<AnyObject>> = msg_send![&*button, window];
             let mut x = input::cursor().x as f64;
@@ -244,7 +248,12 @@ impl Host {
             let x = (x - ui::W as f64 / 2.)
                 .min((d.x + d.w) as f64 - ui::W as f64 - 8.)
                 .max(d.x as f64 + 8.);
-            (x - ui::M as f64, y + 6. - ui::M as f64, k)
+            (
+                x - ui::M as f64,
+                y + 6. - ui::M as f64,
+                k,
+                d.x as f64 + 8. - ui::M as f64,
+            )
         };
         let panel = Panel::new(&self.app, k as f32);
         let (w, h) = panel.size();
@@ -265,6 +274,8 @@ impl Host {
         self.fly = Some(Fly {
             panel,
             surface,
+            left,
+            right: x + w as f64 / k,
             x,
             y,
         });
@@ -307,7 +318,7 @@ fn dispatch(_: Kind, e: Ev) {
         match e {
             Ev::Draw(r) => f.surface.blit(r),
             Ev::MouseMove(x, y) => {
-                if f.panel.point(f.panel.hit(x, y)) {
+                if f.panel.motion(x, y) {
                     h.paint()
                 }
             }
@@ -317,17 +328,14 @@ fn dispatch(_: Kind, e: Ev) {
                 } else if f.panel.name_click(&mut h.app, x, y) {
                     h.tick()
                 } else {
-                    f.panel.pressed = f.panel.hit(x, y)
+                    f.panel.down(x, y)
                 }
             }
             Ev::MouseUp(x, y) => {
-                if let Some(a) = f
-                    .panel
-                    .pressed
-                    .take()
-                    .filter(|a| Some(*a) == f.panel.hit(x, y))
-                {
+                if let Some(a) = f.panel.up(x, y) {
                     h.click(a)
+                } else {
+                    h.paint()
                 }
             }
             Ev::Exited => {
@@ -365,6 +373,12 @@ fn dispatch(_: Kind, e: Ev) {
                 h.tick();
             }
             Ev::Key(k) => match k.code {
+                53 if f.panel.cancel_drag() => h.paint(),
+                123 | 124 => {
+                    if let Some(a) = f.panel.reorder(k.code == 124) {
+                        h.click(a)
+                    }
+                }
                 53 => {
                     if let Some(a) = f.panel.escape(&h.app) {
                         h.click(a)
@@ -401,7 +415,7 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
         let _: () = msg_send![&*button,setTarget:&*target];
         let _: () = msg_send![&*button,setAction:sel!(statusClicked:)];
         let _: isize = msg_send![&*button,sendActionOn:(1usize<<2)|(1<<4)];
-        let first = cfg.row.len() == 1
+        let first = (cfg.row.len() == 1 && !login::enabled())
             || std::env::args_os()
                 .nth(1)
                 .is_some_and(|s| s == "--after-update");

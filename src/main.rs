@@ -29,6 +29,11 @@ fn main() {
         platform::error(&format!("SkyGlide could not start.\n{error}"))
     }
 }
+fn login_launch() -> bool {
+    std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--login")
+}
 fn run() -> std::io::Result<()> {
     std::fs::create_dir_all(config::dir())?;
     let lock = std::fs::OpenOptions::new()
@@ -48,7 +53,9 @@ fn run() -> std::io::Result<()> {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     } else if lock.try_lock().is_err() {
-        platform::activate_existing();
+        if !login_launch() {
+            platform::activate_existing();
+        }
         return Ok(());
     }
     let cfg = config::Settings::load(&platform::name())?;

@@ -1,5 +1,6 @@
 pub mod anim;
 pub mod icons;
+mod screens;
 use crate::{
     app::{Action, App, InputStatus, Page},
     config::MAX,
@@ -11,13 +12,13 @@ use crate::{
 };
 use anim::Glide;
 use icons::{icon, logo, Icon};
+use screens::Row;
 use std::time::Instant;
 use tiny_skia::Pixmap;
 use Action::*;
 pub const W: f32 = 320.;
 pub const M: f32 = 36.;
 const X: f32 = 12.;
-const RIGHT: f32 = W - X;
 const WIDTH: f32 = W - X * 2.;
 type Rect = [f32; 4];
 
@@ -25,6 +26,8 @@ struct Scene {
     slots: Vec<(Action, Rect)>,
     parts: Vec<Part>,
     h: f32,
+    w: f32,
+    row: Option<Row>,
 }
 enum Part {
     Card(f32, f32),
@@ -33,7 +36,7 @@ enum Part {
     Tile(f32, Icon, u32),
     Line(f32, f32),
     Fill(Rect, u32, u8),
-    Toggle(f32, bool),
+    Toggle(f32, usize),
     Dot(f32, bool),
     Name(f32, NameField),
 }
@@ -101,7 +104,15 @@ impl Scene {
     }
     fn build(app: &App) -> Self {
         use Part::*;
+        let w = if app.page == Page::Settings {
+            (40. + 104. * app.cfg.row.len() as f32).max(360.)
+        } else {
+            W
+        };
+        let width = w - 2. * X;
         let mut v = Self {
+            w,
+            row: None,
             parts: Vec::new(),
             slots: Vec::new(),
             h: 0.,
@@ -109,7 +120,7 @@ impl Scene {
         let cfg = &app.cfg;
         let header = match app.page {
             Page::Home => ("SkyGlide", "Mouse and keyboard sharing"),
-            Page::Settings => ("Settings", "Arrange computers from left to right"),
+            Page::Settings => ("Settings", "Drag screens to match your desk"),
             Page::Pair => ("Pair a computer", "Private network · SkyGlide"),
             Page::Forget(_) => ("Remove computer", "End access in both directions"),
             Page::Rename(id) => (
@@ -149,8 +160,8 @@ impl Scene {
             v.symbol(32., y + 19., Icon::Shield, warn());
             if let Some(a) = action {
                 v.text(50., y + 19., 222., msg, Font::Small, warn());
-                v.symbol(287., y + 19., Icon::Right, tool_ink());
-                v.slots.push((a, [X, y, WIDTH, 38.]))
+                v.symbol(w - 33., y + 19., Icon::Right, tool_ink());
+                v.slots.push((a, [X, y, width, 38.]))
             } else {
                 v.text(50., y + 19., 248., msg, Font::Small, warn());
             }
@@ -252,7 +263,7 @@ impl Scene {
                         v.slots.push((a, [X + 2., y + 2., WIDTH - 4., 38.]));
                         v.symbol(32., y + 21., i, muted());
                         v.text(51., y + 21., 198., label, Font::Body, soft());
-                        v.parts.push(Toggle(y + 21., index == 1));
+                        v.parts.push(Toggle(y + 21., index));
                         y += 42.;
                     }
                 } else {
@@ -279,54 +290,50 @@ impl Scene {
                 }
             }
             Page::Settings => {
-                v.parts.push(Card(y, 44. * cfg.row.len() as f32));
+                let row = Row::new(app, w, y + 8.);
+                v.parts.push(Card(y, 166.));
                 for (i, p) in cfg.row.iter().enumerate() {
-                    if i > 0 {
-                        v.parts.push(Line(24., y))
-                    }
-                    v.symbol(
-                        32.,
-                        y + 22.,
-                        if p.mac { Icon::Laptop } else { Icon::Display },
-                        muted(),
-                    );
-                    v.text(49., y + 22., 116., p.label(), Font::Strong, ink());
-                    v.slots.push((Rename(p.id), [X + 2., y + 4., 181., 36.]));
-                    v.symbol(181., y + 22., Icon::Pencil, muted());
-                    if i > 0 {
-                        v.button(
-                            [198., y + 6., 32., 32.],
-                            Shift(p.id, false),
-                            "",
-                            Some(Icon::Left),
-                            false,
-                        )
-                    }
-                    if i + 1 < cfg.row.len() {
-                        v.button(
-                            [232., y + 6., 32., 32.],
-                            Shift(p.id, true),
-                            "",
-                            Some(Icon::Right),
-                            false,
-                        )
-                    }
-                    if p.id != cfg.me {
-                        v.button(
-                            [268., y + 6., 32., 32.],
-                            Forget(p.id),
-                            "",
-                            Some(Icon::Remove),
-                            false,
-                        )
-                    }
-                    y += 44.;
+                    v.slots.push((Pick(p.id), row.rect(i)));
                 }
+                v.row = Some(row);
+                y += 122.;
+                v.parts.push(Line(24., y));
+                let device = cfg
+                    .row
+                    .iter()
+                    .find(|p| p.id == app.selected)
+                    .unwrap_or(&cfg.row[0]);
+                let end = if device.id == cfg.me {
+                    w - 20.
+                } else {
+                    w - 58.
+                };
+                v.slots
+                    .push((Rename(device.id), [X + 3., y + 4., end - X, 36.]));
+                v.symbol(33., y + 22., Icon::Pencil, tool_ink());
+                v.text(
+                    51.,
+                    y + 22.,
+                    end - 57.,
+                    format!("Rename {}", device.label()),
+                    Font::Body,
+                    ink(),
+                );
+                if device.id != cfg.me {
+                    v.button(
+                        [w - 53., y + 6., 32., 32.],
+                        Forget(device.id),
+                        "",
+                        Some(Icon::Remove),
+                        false,
+                    );
+                }
+                y += 44.;
                 if cfg.row.len() < MAX && !app.network_failed {
                     y += 10.;
                     v.parts.push(Card(y, 40.));
                     v.button(
-                        [X + 2., y + 2., WIDTH - 4., 36.],
+                        [X + 2., y + 2., width - 4., 36.],
                         Pair,
                         "Pair a computer",
                         Some(Icon::Add),
@@ -335,14 +342,14 @@ impl Scene {
                     y += 40.;
                 }
                 y += 10.;
-                v.parts.push(Card(y, 50.));
+                v.parts.push(Card(y, 94.));
                 v.text(24., y + 25., 68., "Theme", Font::Body, ink());
                 for (t, label) in [(1, "Light"), (0, "Dark"), (2, "OLED")]
                     .into_iter()
                     .enumerate()
                 {
                     v.button(
-                        [101. + 66. * t as f32, y + 9., 64., 32.],
+                        [w - 219. + 66. * t as f32, y + 9., 64., 32.],
                         Theme(label.0),
                         label.1,
                         None,
@@ -350,12 +357,17 @@ impl Scene {
                     )
                 }
                 y += 50.;
+                v.parts.push(Line(24., y));
+                v.slots.push((Login, [X + 2., y + 2., width - 4., 40.]));
+                v.text(24., y + 22., 200., "Start at login", Font::Body, ink());
+                v.parts.push(Toggle(y + 22., 2));
+                y += 44.;
                 y += 10.;
                 v.parts.push(Card(y, 40.));
                 let (caption, step) = app.updater.button();
                 if let Some(step) = step {
                     v.button(
-                        [X + 2., y + 2., WIDTH - 4., 36.],
+                        [X + 2., y + 2., width - 4., 36.],
                         Update(step),
                         &caption,
                         Some(Icon::Update),
@@ -527,7 +539,13 @@ impl Scene {
             }
             Page::Settings => {
                 v.text(22., f + 16., 171., foot, Font::Small, muted());
-                v.button([215., f, 91., 32.], Back, "Done", Some(Icon::Tick), true)
+                v.button(
+                    [w - 105., f, 91., 32.],
+                    Back,
+                    "Done",
+                    Some(Icon::Tick),
+                    true,
+                )
             }
             Page::Pair => {
                 v.button([16., f, 94., 32.], Cancel, "Cancel", None, false);
@@ -580,8 +598,8 @@ pub struct Panel {
     pub pressed: Option<Action>,
     hover_box: [Glide; 4],
     on: Glide,
-    toggles: [f32; 2],
-    goals: [f32; 2],
+    toggles: [f32; 3],
+    goals: [f32; 3],
     start: Instant,
     last: Instant,
     base: Option<Base>,
@@ -589,7 +607,11 @@ pub struct Panel {
 impl Panel {
     pub fn new(a: &App, scale: f32) -> Self {
         set_theme(a.cfg.theme);
-        let values = [a.cfg.auto as u8 as f32, a.cfg.keyboard as u8 as f32];
+        let values = [
+            a.cfg.auto as u8 as f32,
+            a.cfg.keyboard as u8 as f32,
+            a.login as u8 as f32,
+        ];
         Self {
             scene: Scene::build(a),
             scale,
@@ -606,12 +628,19 @@ impl Panel {
     }
     pub fn sync(&mut self, a: &App) {
         set_theme(a.cfg.theme);
-        let next = [a.cfg.auto as u8 as f32, a.cfg.keyboard as u8 as f32];
+        let next = [
+            a.cfg.auto as u8 as f32,
+            a.cfg.keyboard as u8 as f32,
+            a.login as u8 as f32,
+        ];
         if next != self.goals {
             self.last = Instant::now();
         }
         self.goals = next;
-        let scene = Scene::build(a);
+        let mut scene = Scene::build(a);
+        if let (Some(old), Some(next)) = (&self.scene.row, &mut scene.row) {
+            next.inherit(old, scene.slots == self.scene.slots);
+        }
         if scene.slots != self.scene.slots {
             self.hover = None;
             self.on = Glide::at(0.);
@@ -621,13 +650,13 @@ impl Panel {
     }
     pub fn size(&self) -> (i32, i32) {
         (
-            ((W + 2. * M) * self.scale).round() as i32,
+            ((self.scene.w + 2. * M) * self.scale).round() as i32,
             ((self.scene.h + 2. * M) * self.scale).round() as i32,
         )
     }
     pub fn inside(&self, x: i32, y: i32) -> bool {
         let (x, y) = (x as f32 / self.scale - M, y as f32 / self.scale - M);
-        (0.0..W).contains(&x) && (0.0..self.scene.h).contains(&y)
+        (0.0..self.scene.w).contains(&x) && (0.0..self.scene.h).contains(&y)
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<Action> {
         let (u, v) = (x as f32 / self.scale - M, y as f32 / self.scale - M);
@@ -669,13 +698,45 @@ impl Panel {
         app.dirty = true;
         true
     }
+    pub fn down(&mut self, x: i32, y: i32) {
+        self.pressed = self.hit(x, y);
+        if let (Some(Pick(id)), Some(row)) = (self.pressed, &mut self.scene.row) {
+            row.begin(id, x as f32 / self.scale - M)
+        }
+    }
+    pub fn motion(&mut self, x: i32, y: i32) -> bool {
+        if let Some(row) = &mut self.scene.row {
+            if row.drag(x as f32 / self.scale - M) {
+                return true;
+            }
+        }
+        self.point(self.hit(x, y))
+    }
+    pub fn up(&mut self, x: i32, y: i32) -> Option<Action> {
+        let pressed = self.pressed.take();
+        let hit = self.hit(x, y);
+        if let (Some(Pick(_)), Some(row)) = (pressed, &mut self.scene.row) {
+            return row.drop_at(x as f32 / self.scale - M, y as f32 / self.scale - M);
+        }
+        pressed.filter(|a| Some(*a) == hit)
+    }
+    pub fn cancel_drag(&mut self) -> bool {
+        self.pressed = None;
+        self.scene.row.as_mut().is_some_and(Row::cancel)
+    }
+    pub fn reorder(&self, right: bool) -> Option<Action> {
+        self.scene.row.as_ref()?.step(self.hover, right)
+    }
     pub fn point(&mut self, to: Option<Action>) -> bool {
         if self.hover == to {
             return false;
         }
-        let smooth = self.hover.is_some() && !anim::reduced();
+        let smooth =
+            self.hover.is_some() && !matches!(self.hover, Some(Pick(_))) && !anim::reduced();
         self.hover = to;
-        if let Some((_, r)) = self.scene.slots.iter().find(|(a, _)| Some(*a) == to) {
+        if matches!(to, Some(Pick(_))) {
+            self.on = Glide::at(0.);
+        } else if let Some((_, r)) = self.scene.slots.iter().find(|(a, _)| Some(*a) == to) {
             for (i, f) in r.iter().enumerate() {
                 self.hover_box[i].go(*f, 0.12, smooth)
             }
@@ -716,6 +777,7 @@ impl Panel {
             && (self.start.elapsed().as_secs_f32() < 0.4
                 || self.hover_box.iter().any(Glide::busy)
                 || self.on.busy()
+                || self.scene.row.as_ref().is_some_and(Row::busy)
                 || self.goals != self.toggles)
     }
     pub fn paint(&mut self, buf: &mut [u8], behind: Option<&Pixmap>) {
@@ -741,14 +803,14 @@ impl Panel {
                 behind,
                 o,
                 o,
-                u(W) - o,
+                u(self.scene.w) - o,
                 u(self.scene.h) - o,
                 12. * s,
                 s,
                 132,
             );
             let foot = u(self.scene.h - 52.);
-            let (x0, x1, y1, r) = (o + 1., u(W) - 1., u(self.scene.h) - 1., 11. * s);
+            let (x0, x1, y1, r) = (o + 1., u(self.scene.w) - 1., u(self.scene.h) - 1., 11. * s);
             let mut path = tiny_skia::PathBuilder::new();
             let k = 0.5523 * r;
             path.move_to(x0, foot);
@@ -767,7 +829,15 @@ impl Panel {
                     None,
                 );
             }
-            fill_rect(&mut p, o + 1., foot, u(W) - o - 2., 1., layer(), la(20));
+            fill_rect(
+                &mut p,
+                o + 1.,
+                foot,
+                u(self.scene.w) - o - 2.,
+                1.,
+                layer(),
+                la(20),
+            );
             logo(&mut p, u(18.), u(18.), 40. * s, None);
             self.base = Some(Base {
                 size: (w as u32, h as u32),
@@ -780,7 +850,7 @@ impl Panel {
         for part in &self.scene.parts {
             match *part {
                 Part::Card(y, height) => {
-                    let args = (u(X), u(y), u(RIGHT) - u(X), u(y + height) - u(y));
+                    let args = (u(X), u(y), u(self.scene.w - X) - u(X), u(y + height) - u(y));
                     fill_rrect(
                         &mut p,
                         args.0,
@@ -807,7 +877,7 @@ impl Panel {
                     &mut p,
                     u(x),
                     u(y),
-                    u(RIGHT - 8.) - u(x),
+                    u(self.scene.w - X - 8.) - u(x),
                     1.,
                     layer(),
                     la(16),
@@ -836,7 +906,10 @@ impl Panel {
                     | Update(crate::update::Step::Install | crate::update::Step::Download)
             )
         ) || matches!(self.hover,Some(Theme(n))if n==theme());
-        if !filled {
+        if let Some(row) = &self.scene.row {
+            row.paint(&mut p, self.hover, s);
+        }
+        if !filled && !matches!(self.hover, Some(Pick(_))) {
             hover_tile(
                 &mut p,
                 u(x),
@@ -875,11 +948,11 @@ impl Panel {
                     icon(&mut p, i, u(40.), cy, 18. * s, tinted(c));
                 }
                 Part::Toggle(y, key) => {
-                    let t = self.toggles[key as usize];
+                    let t = self.toggles[key];
                     let cy = u(y + rise(y));
                     fill_rrect(
                         &mut p,
-                        u(260.),
+                        u(self.scene.w - 60.),
                         cy - 10. * s,
                         36. * s,
                         20. * s,
@@ -889,7 +962,7 @@ impl Panel {
                     );
                     fill_rrect(
                         &mut p,
-                        u(260.),
+                        u(self.scene.w - 60.),
                         cy - 10. * s,
                         36. * s,
                         20. * s,
@@ -899,7 +972,7 @@ impl Panel {
                     );
                     fill_circle(
                         &mut p,
-                        u(270. + 16. * t),
+                        u(self.scene.w - 50. + 16. * t),
                         cy,
                         (6. + 0.5 * t) * s,
                         0xffffff,

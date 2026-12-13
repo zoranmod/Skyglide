@@ -46,7 +46,9 @@ pub enum Action {
     Agree,
     Cancel,
     Theme(u8),
-    Shift(Id, bool),
+    Pick(Id),
+    Place(Id, usize),
+    Login,
     Rename(Id),
     SaveName,
     ResetName,
@@ -83,6 +85,8 @@ pub struct App {
     pub page: Page,
     pub name: NameField,
     pub updater: Updater,
+    pub selected: Id,
+    pub login: bool,
     pub open: bool,
     pub dirty: bool,
     pub warning: Option<&'static str>,
@@ -106,6 +110,8 @@ impl App {
         };
         Self {
             route,
+            selected: cfg.me,
+            login: false,
             cfg,
             engine: Engine::new(screens),
             access,
@@ -249,7 +255,17 @@ impl App {
                 cfg.keyboard = !cfg.keyboard;
                 self.save(cfg);
             }
-            Action::Settings => self.page = Page::Settings,
+            Action::Settings => {
+                self.selected = cfg.me;
+                self.login = self.access.is_some() && platform::login::enabled();
+                self.page = Page::Settings;
+            }
+            Action::Login if self.page == Page::Settings && self.open && self.access.is_some() => {
+                if let Err(reason) = platform::login::set(!self.login) {
+                    self.warning = Some(reason);
+                }
+                self.login = platform::login::enabled();
+            }
             Action::Update(step)
                 if self.open && self.page == Page::Settings && self.access.is_some() =>
             {
@@ -270,15 +286,17 @@ impl App {
                 cfg.theme = t.min(2);
                 self.save(cfg);
             }
-            Action::Shift(id, right) => {
-                if let Some(idx) = cfg.row.iter().position(|p| p.id == id) {
-                    let next = if right {
-                        idx + 1
-                    } else {
-                        idx.saturating_sub(1)
-                    };
-                    if next < cfg.row.len() {
-                        cfg.row.swap(idx, next);
+            Action::Pick(id)
+                if self.page == Page::Settings && cfg.row.iter().any(|p| p.id == id) =>
+            {
+                self.selected = id
+            }
+            Action::Place(id, at) if self.page == Page::Settings && at < cfg.row.len() => {
+                if let Some(from) = cfg.row.iter().position(|p| p.id == id) {
+                    self.selected = id;
+                    if at != from {
+                        let peer = cfg.row.remove(from);
+                        cfg.row.insert(at, peer);
                         self.save(cfg);
                     }
                 }
@@ -324,6 +342,7 @@ impl App {
                         cfg.row.retain(|p| p.id != id);
                         if self.save(cfg) {
                             self.links.remove(&id);
+                            self.selected = self.cfg.me;
                             self.page = Page::Settings;
                             self.refresh()
                         }
@@ -403,6 +422,8 @@ impl App {
                         }
                     }
                     self.cancel_pair();
+                    self.selected = id;
+                    self.login = self.access.is_some() && platform::login::enabled();
                     self.page = Page::Settings;
                 }
                 // A name learned over the authenticated connection never

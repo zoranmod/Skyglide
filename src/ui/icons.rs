@@ -53,7 +53,6 @@ pub enum Icon {
     Cog,
     Quit,
     Add,
-    Left,
     Right,
     Remove,
     Tick,
@@ -133,10 +132,6 @@ pub fn icon(p: &mut PixmapMut, i: Icon, cx: f32, cy: f32, z: f32, rgb: u32) {
         Icon::Add => {
             line(&mut b, 3., 10., 17., 10.);
             line(&mut b, 10., 3., 10., 17.);
-        }
-        Icon::Left => {
-            line(&mut b, 13., 4., 7., 10.);
-            b.line_to(13., 16.)
         }
         Icon::Right => {
             line(&mut b, 7., 4., 13., 10.);

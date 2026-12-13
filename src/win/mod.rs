@@ -1,5 +1,6 @@
 mod input;
 pub mod layer;
+pub mod login;
 #[cfg(test)]
 mod smoke;
 pub mod text;
@@ -370,7 +371,6 @@ impl Host {
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP => {
                 let f = self.fly.as_mut()?;
                 let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
-                let hit = f.panel.hit(x, y);
                 if m == WM_MOUSEMOVE {
                     if !f.tracking {
                         let mut t = TRACKMOUSEEVENT {
@@ -382,7 +382,7 @@ impl Host {
                         TrackMouseEvent(&mut t);
                         f.tracking = true
                     }
-                    if f.panel.point(hit) {
+                    if f.panel.motion(x, y) {
                         f.render(self.hwnd)
                     }
                 } else if m == WM_LBUTTONDOWN {
@@ -390,12 +390,15 @@ impl Host {
                         self.refresh();
                         return Some(0);
                     }
-                    f.panel.pressed = hit;
+                    f.panel.down(x, y);
                     SetCapture(self.hwnd);
                 } else {
+                    let action = f.panel.up(x, y);
                     ReleaseCapture();
-                    if let Some(a) = f.panel.pressed.take().filter(|v| Some(*v) == hit) {
+                    if let Some(a) = action {
                         self.click(a)
+                    } else {
+                        f.render(self.hwnd)
                     }
                 }
             }
@@ -407,9 +410,11 @@ impl Host {
                     }
                 }
             }
-            WM_CAPTURECHANGED if l != 0 => {
+            WM_CAPTURECHANGED | WM_CANCELMODE => {
                 if let Some(f) = &mut self.fly {
-                    f.panel.pressed = None
+                    if f.panel.cancel_drag() {
+                        f.render(self.hwnd)
+                    }
                 }
             }
             WM_CHAR if self.app.editing_name() => {
@@ -446,6 +451,15 @@ impl Host {
             WM_KEYDOWN => {
                 let f = self.fly.as_mut()?;
                 match w as u16 {
+                    VK_ESCAPE if f.panel.cancel_drag() => {
+                        ReleaseCapture();
+                        f.render(self.hwnd);
+                    }
+                    VK_LEFT | VK_RIGHT => {
+                        if let Some(action) = f.panel.reorder(w as u16 == VK_RIGHT) {
+                            self.click(action)
+                        }
+                    }
                     VK_ESCAPE => {
                         if let Some(a) = f.panel.escape(&self.app) {
                             self.click(a)
@@ -558,7 +572,9 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
         SetTimer(hwnd, TICK, 500, None);
         // A manual launch always opens the panel, even if the icon is in
         // Windows' hidden icons menu or Explorer is still starting.
-        PostMessageW(hwnd, OPEN, 0, 0);
+        if !crate::login_launch() {
+            PostMessageW(hwnd, OPEN, 0, 0);
+        }
         let mut m = zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             TranslateMessage(&m);

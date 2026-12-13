@@ -115,6 +115,57 @@ fn permission_rows_track_each_change_and_never_cover_network_errors() {
     }
 }
 #[test]
+fn drag_reorders_only_on_release_and_can_be_cancelled() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut a = example();
+        let me = a.cfg.me;
+        for i in 1..=2 {
+            a.cfg.row.push(Peer {
+                id: [i; 32],
+                mac: i == 1,
+                name: format!("Screen {i}"),
+                alias: None,
+            });
+        }
+        a.show();
+        a.click(Action::Settings, Point::default());
+        let mut panel = Panel::new(&a, scale);
+        let [left, mid, right, y] = [108., 216., 324., 155.].map(|x| (x * scale) as i32);
+        assert_eq!(panel.hit(left, y), Some(Action::Pick(me)));
+        panel.down(left, y);
+        panel.motion(mid, y);
+        panel.sync(&a);
+        panel.motion(right, y);
+        assert_eq!(a.cfg.row[0].id, me);
+        assert!(panel.cancel_drag());
+        assert!(panel.up(right, y).is_none());
+        panel.down(left, y);
+        assert_eq!(panel.up(right, 0), None);
+        panel.down(left, y);
+        panel.motion(right, y);
+        let drop = panel.up(right, y).unwrap();
+        assert_eq!(drop, Action::Place(me, 2));
+        a.click(drop, Point::default());
+        panel.sync(&a);
+        assert_eq!(
+            a.cfg.row.iter().map(|d| d.id).collect::<Vec<_>>(),
+            [[1; 32], [2; 32], me]
+        );
+        assert_eq!(panel.reorder(true), None);
+        assert_eq!(panel.reorder(false), Some(Action::Place(me, 1)));
+        panel.down(right, y);
+        assert_eq!(panel.up(left, y), Some(Action::Place(me, 0)));
+        panel.down(mid, y);
+        assert_eq!(panel.up(mid + 1, y), Some(Action::Pick([2; 32])));
+        assert_eq!(
+            panel.hit((215. * scale) as i32, (410. * scale) as i32),
+            Some(Action::Login)
+        );
+        a.click(Action::Login, Point::default());
+        assert!(!a.login);
+    }
+}
+#[test]
 fn rename_then_cancel_save_and_reset() {
     use crate::name_field::Edit;
     let mut a = example();
@@ -125,7 +176,7 @@ fn rename_then_cancel_save_and_reset() {
     for s in [1., 1.25, 1.5, 2.] {
         let panel = Panel::new(&a, s);
         assert_eq!(
-            panel.hit((217. * s) as i32, (122. * s) as i32),
+            panel.hit((217. * s) as i32, (244. * s) as i32),
             Some(Action::Rename(id))
         );
     }
