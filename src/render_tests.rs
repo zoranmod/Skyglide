@@ -70,6 +70,97 @@ fn example() -> App {
     )
 }
 #[test]
+fn home_swaps_screens_in_one_click_and_drag_never_starts_sharing() {
+    for scale in [0.75, 1., 1.25, 1.5, 2.] {
+        let mut app = example();
+        let local = app.cfg.me;
+        let other = [9; 32];
+        app.cfg.row.push(Peer {
+            id: other,
+            mac: false,
+            name: "Studio PC".into(),
+            alias: None,
+        });
+        app.route.row.push(other);
+        app.show();
+        let mut panel = Panel::new(&app, scale);
+        let [left, right, row, x, y] = [125., 267., 155., 196., 240.].map(|v| (v * scale) as i32);
+        assert_eq!(panel.hit(left, row), Some(Action::Pick(local)));
+        assert_eq!(panel.hit(right, row), Some(Action::Pick(other)));
+        panel.down(x, y);
+        let swap = panel.up(x, y).unwrap();
+        assert_eq!(swap, Action::SwapSides);
+        app.click(swap, Point::default());
+        assert_eq!(app.cfg.row[0].id, other);
+        assert!(app.open && !app.engine.active());
+        panel.sync(&app);
+        panel.down(left, row);
+        panel.motion(left + (10. * scale) as i32, row);
+        assert_eq!(panel.up(left, row), None);
+        panel.down(right, row);
+        panel.motion(left, row);
+        assert_eq!(panel.up(left, 0), None);
+        panel.down(right, row);
+        let drag = panel.up(left, row).unwrap();
+        assert_eq!(drag, Action::Place(local, 0));
+        app.click(drag, Point::default());
+        panel.sync(&app);
+        assert_eq!(app.cfg.row[0].id, local);
+        panel.down(right, row);
+        let click = panel.up(right, row).unwrap();
+        assert_eq!(click, Action::Pick(other));
+        assert!(app.click(click, Point::default()) == crate::app::Command::None);
+        app.route.row.push(other);
+        assert!(app.click(click, Point::default()) == crate::app::Command::Close);
+    }
+}
+
+#[test]
+fn home_allows_edge_pressure_while_settings_and_drags_stay_local() {
+    let mut app = example();
+    app.route.row.push([9; 32]);
+    let edge = Point { x: 1919, y: 300 };
+    app.show();
+    app.local_move(edge, 10, true);
+    assert!(app.open && app.engine.pressure().is_none());
+    app.local_move(edge, 10, false);
+    assert!(app.open && app.engine.pressure().is_some());
+    app.click(Action::Settings, Point::default());
+    app.engine.cancel_pressure();
+    app.local_move(edge, 10, false);
+    assert!(app.open && app.engine.pressure().is_none());
+    app.show();
+    app.route.edge_resistance = false;
+    app.local_move(edge, 10, false);
+    assert!(!app.open);
+}
+
+#[test]
+#[ignore = "Render two fictional paired computers without starting a session"]
+fn home_preview() {
+    anim::set_reduced(true);
+    fs::create_dir_all("target/previews").unwrap();
+    for theme in 0..=2 {
+        let mut a = example();
+        a.cfg.theme = theme;
+        a.cfg.row[0].name = "MacBook".into();
+        a.cfg.row[0].mac = true;
+        a.cfg.row.push(Peer {
+            id: [2; 32],
+            name: "Studio PC".into(),
+            alias: None,
+            mac: false,
+        });
+        a.route.row.push([2; 32]);
+        a.show();
+        let mut panel = Panel::new(&a, 2.);
+        let (w, h) = panel.size();
+        let mut p = tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
+        panel.paint(p.data_mut(), None);
+        fs::write(format!("target/previews/home-017-{theme}.png"), image(&p)).unwrap();
+    }
+}
+#[test]
 fn panel_hit_testing() {
     let app = example();
     for scale in [1., 1.25, 1.5, 2.] {

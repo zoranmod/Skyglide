@@ -62,6 +62,7 @@ pub enum Action {
     Theme(u8),
     Pick(Id),
     Place(Id, usize),
+    SwapSides,
     Login,
     Rename(Id),
     SaveName,
@@ -239,6 +240,7 @@ impl App {
             self.stop()
         }
         self.engine.cancel_pressure();
+        self.selected = self.cfg.me;
         self.page = Page::Home;
         self.open = true;
         self.dirty = true;
@@ -250,6 +252,24 @@ impl App {
         }
         self.page = Page::Home;
         self.name = NameField::default();
+    }
+    pub fn allows_switch(&self) -> bool {
+        self.input == InputStatus::Ready && (!self.open || self.page == Page::Home)
+    }
+
+    // A trusted peer can enter only after the idle home window is gone.
+    // Never dismiss a pressed control, pairing review or settings editor.
+    fn prepare_entry(&mut self, dismiss: &mut impl FnMut() -> bool) -> bool {
+        if !self.allows_switch() {
+            return false;
+        }
+        if self.open {
+            if !dismiss() {
+                return false;
+            }
+            self.close();
+        }
+        true
     }
     pub fn editing_name(&self) -> bool {
         self.open && matches!(self.page, Page::Rename(_))
@@ -266,6 +286,13 @@ impl App {
         self.warning = None;
         let now = Instant::now();
         let mut cfg = self.cfg.clone();
+        let a = match a {
+            Action::Pick(id) if self.page == Page::Home => Action::Select(id),
+            Action::SwapSides if self.page == Page::Home && cfg.row.len() == 2 => {
+                Action::Place(cfg.row[0].id, 1)
+            }
+            other => other,
+        };
         match a {
             Action::Select(id) => {
                 if id != cfg.me && self.input == InputStatus::Ready && self.online(&id) {
@@ -324,7 +351,11 @@ impl App {
             {
                 self.selected = id
             }
-            Action::Place(id, at) if self.page == Page::Settings && at < cfg.row.len() => {
+            Action::Place(id, at)
+                if self.open
+                    && matches!(self.page, Page::Home | Page::Settings)
+                    && at < cfg.row.len() =>
+            {
                 if let Some(from) = cfg.row.iter().position(|p| p.id == id) {
                     self.selected = id;
                     if at != from {
@@ -421,7 +452,7 @@ impl App {
         }
         Command::None
     }
-    fn session(&mut self, e: Event) {
+    fn session(&mut self, e: Event, dismiss: &mut impl FnMut() -> bool) {
         if !matches!(e, Event::Message(_, _, Msg::Input(_, Input::Move(..)), _)) {
             self.flush();
         }
@@ -522,13 +553,12 @@ impl App {
                     return;
                 }
                 let old = self.engine.role;
-                self.engine.network(
-                    &self.route,
-                    id,
-                    m,
-                    at,
-                    self.input == InputStatus::Ready && !self.open,
-                );
+                let available = if matches!(m, Msg::Enter { .. }) {
+                    self.prepare_entry(dismiss)
+                } else {
+                    self.input == InputStatus::Ready && !self.open
+                };
+                self.engine.network(&self.route, id, m, at, available);
                 self.dirty |= old != self.engine.role;
                 if !self.engine.pending_hover() {
                     self.flush();
@@ -536,7 +566,7 @@ impl App {
             }
         }
     }
-    pub fn tick(&mut self) {
+    pub fn tick(&mut self, mut dismiss: impl FnMut() -> bool) {
         self.dirty |= self.updater.poll();
         let now = Instant::now();
         let old = self.engine.role;
@@ -550,7 +580,7 @@ impl App {
             let Some(e) = self.rx.as_ref().and_then(|r| r.try_recv().ok()) else {
                 break;
             };
-            self.session(e);
+            self.session(e, &mut dismiss);
             more = i == 255;
         }
         // Never wait for another packet, paint or timer to place the pointer.
@@ -592,14 +622,18 @@ impl App {
         eat
     }
     pub fn local_move(&mut self, p: Point, dx: i32, drag: bool) -> bool {
-        if self.open || self.input != InputStatus::Ready {
+        if !self.allows_switch() {
             return false;
         }
         let hidden = self.engine.hidden();
         let preview = self.engine.pressure().is_some();
         self.engine
             .local_move(&self.route, p, dx, drag, Instant::now());
-        if !preview && self.engine.pressure().is_some() && self.access.is_some() {
+        let leaving = self.open && self.engine.hidden();
+        if leaving {
+            self.close();
+        }
+        if (leaving || (!preview && self.engine.pressure().is_some())) && self.access.is_some() {
             // Schedule the first frame outside the OS input callback.
             platform::wake();
         }
@@ -666,5 +700,34 @@ impl App {
             self.dirty = true;
             self.flush()
         }
+    }
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    #[test]
+    fn only_an_idle_home_panel_can_yield_to_a_trusted_peer() {
+        let mut app = App::new(Settings::new("Local").unwrap(), Screens(vec![]), false);
+        app.show();
+        for page in [
+            Page::Settings,
+            Page::Pair,
+            Page::Rename(app.cfg.me),
+            Page::Forget(app.cfg.me),
+        ] {
+            app.page = page;
+            assert!(!app.prepare_entry(&mut || panic!("dismissed a protected page")));
+            assert!(app.open && app.page == page);
+        }
+        app.page = Page::Home;
+        app.set_input(InputStatus::Unavailable);
+        assert!(!app.prepare_entry(&mut || panic!("input unavailable")));
+        app.set_input(InputStatus::Ready);
+        assert!(!app.prepare_entry(&mut || false));
+        assert!(app.open);
+        assert!(app.prepare_entry(&mut || true));
+        assert!(!app.open);
+        assert!(app.prepare_entry(&mut || panic!("already closed")));
     }
 }

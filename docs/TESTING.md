@@ -6,6 +6,9 @@ Use two unlocked computers with local input available. Leave applications contai
 - [ ] Check Start at login is off by default. Turn it on, sign out and back in. Verify one menu bar or tray icon and no popup. Turn it off and confirm it stays off after the next sign-in. On Mac, also check the approval flow in Login Items.
 - [ ] Pair a Windows PC and a Mac. Verify that cancelling at either end leaves no new access. Reopen pairing and confirm the same six digits on both.
 - [ ] Allow the necessary Mac input permissions. Check that no screen recording permission is requested. Reopen the app if macOS asks.
+- [ ] With two computers, press Swap sides on the main panel. Reopen and verify the order persists. Swap back by dragging. Dropping outside or moving a little and returning to the original slot must not switch control.
+- [ ] With the main panel open at either end, push across a connected edge and verify that the panel closes and the remote cursor responds. Verify a short push stays local and settings, pairing and an active drag still block handoff.
+- [ ] On Windows, update with the pointer left over Install. Verify the first panel opens at the notification icon on the correct screen. Check again with a hidden icon, a top taskbar and secondary monitors at another DPI.
 - [ ] Arrange the row on each device. Close both panels. Cross both ways from the PC, then use the Mac as the physical source.
 - [ ] Drag across two slots, cancel with Esc, release outside the row, then save by dropping inside it. Reopen settings and check the order. Check that names and icons follow each computer. Test a long name and an offline computer.
 - [ ] Cross in both directions. Verify that the edge effect appears at the handoff height, does not take focus and stops with reduced motion enabled. Check that no effect remains after a disconnect.

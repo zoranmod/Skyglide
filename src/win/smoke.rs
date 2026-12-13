@@ -2,6 +2,38 @@
 use super::*;
 use crate::app::Page;
 #[test]
+fn post_update_panel_uses_tray_and_stays_inside_work_area() {
+    for origin in [-1920, 0, 1920] {
+        let monitor = RECT {
+            left: origin,
+            top: 0,
+            right: origin + 1920,
+            bottom: 1080,
+        };
+        let work = RECT {
+            bottom: 1032,
+            ..monitor
+        };
+        let anchor = Point {
+            x: origin + 1460,
+            y: 1055,
+        };
+        for scale in [1., 1.25, 1.5, 2.] {
+            let (w, h) = ((392. * scale) as i32, (454. * scale) as i32);
+            let m = (ui::M * scale).round() as i32;
+            let (x, y) = place(anchor, &work, w, h, scale);
+            assert_eq!(x + w / 2, anchor.x);
+            assert_eq!(y + h - m, work.bottom - 5);
+            let (x, y) = place(tray_fallback(&monitor, &work), &work, w, h, scale);
+            assert_eq!(x + w - m, work.right - 5);
+            assert!(y + h - m <= work.bottom && y + h - m >= work.bottom - 30);
+        }
+        let top = RECT { top: 48, ..monitor };
+        let (_, y) = place(tray_fallback(&monitor, &top), &top, 392, 454, 1.);
+        assert_eq!(y + ui::M as i32, top.top + 12);
+    }
+}
+#[test]
 fn tray_registration_recovers_when_explorer_loses_or_keeps_the_icon() {
     for (first, fallback) in [(NIM_ADD, NIM_MODIFY), (NIM_MODIFY, NIM_ADD)] {
         let mut calls = Vec::new();
@@ -66,6 +98,7 @@ fn hidden_window_panel() {
             hwnd,
             tip: app.tip(),
             tray_retry: None,
+            open_attempts: 0,
             app,
             fly,
             pulse: None,

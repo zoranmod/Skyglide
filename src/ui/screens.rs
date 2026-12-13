@@ -24,6 +24,8 @@ struct Grab {
 pub(super) struct Row {
     items: Vec<Device>,
     selected: Id,
+    // The home panel shares Settings' drag model but clicks switch devices.
+    inputs: Option<(Id, Id)>,
     x: f32,
     y: f32,
     pitch: f32,
@@ -49,9 +51,22 @@ impl Row {
                 x: Glide::at(x + pitch * (i as f32 + 0.5)),
             })
             .collect();
+        let local = app.cfg.me;
+        let pointer = if app.engine.sending() {
+            app.engine.peer.unwrap_or(local)
+        } else {
+            local
+        };
+        let keyboard = if app.engine.keys {
+            app.engine.peer.unwrap_or(local)
+        } else {
+            local
+        };
+        let home = app.page == Page::Home;
         Self {
             items,
-            selected: app.selected,
+            selected: if home { pointer } else { app.selected },
+            inputs: home.then_some((pointer, keyboard)),
             x,
             y,
             pitch,
@@ -121,11 +136,10 @@ impl Row {
             return None;
         }
         let id = self.items[g.from].id;
-        Some(if g.active && g.from != g.to {
-            Place(id, g.to)
-        } else {
-            Pick(id)
-        })
+        if g.active {
+            return (g.from != g.to).then_some(Place(id, g.to));
+        }
+        (x >= self.rect(g.from)[0] && x < self.rect(g.from)[0] + self.pitch).then_some(Pick(id))
     }
     pub(super) fn step(&self, hover: Option<Action>, right: bool) -> Option<Action> {
         if self.grab.is_some() {
@@ -257,11 +271,39 @@ impl Row {
                 (_, true, _) => "macOS",
                 _ => "Windows",
             };
+            let mut label_x = cx;
+            let mut label_width = w - 8. * s;
+            if let Some((pointer, keyboard)) = self.inputs {
+                let icons = [(pointer, Icon::Mouse), (keyboard, Icon::Keyboard)];
+                let count = icons.iter().filter(|(id, _)| *id == d.id).count() as f32;
+                let text_w = text::measure(status, Font::Small, s).0 as f32;
+                let cy = top + 90. * s;
+                let total = text_w + (12. + 16. * count) * s;
+                let mut x = cx - total * 0.5;
+                fill_circle(
+                    p,
+                    x + 3. * s,
+                    cy,
+                    3. * s,
+                    if d.online { 0x34c759 } else { 0x8e8e93 },
+                    255,
+                );
+                x += 12. * s;
+                label_x = x + text_w * 0.5;
+                label_width = text_w + 2. * s;
+                x += text_w + 9. * s;
+                for (id, symbol) in icons {
+                    if id == d.id {
+                        icon(p, symbol, x, cy, 14. * s, tool_ink());
+                        x += 16. * s;
+                    }
+                }
+            }
             label(
                 p,
-                cx,
+                label_x,
                 top + 90. * s,
-                w - 8. * s,
+                label_width,
                 status,
                 Font::Small,
                 if d.local { tool_ink() } else { muted() },

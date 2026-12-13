@@ -2,14 +2,14 @@
 
 Share a mouse between Windows PCs and Macs on a private local network. Turn **Keyboard follows mouse** on when you want to type on the other computer too.
 
-**Windows and macOS 0.1.6 · development preview.** [All releases](https://github.com/zoranmod/Skyglide/releases). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
+**Windows and macOS 0.1.7 · development preview.** [All releases](https://github.com/zoranmod/Skyglide/releases). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
 
 ## Install
 
 Quit any running copy before using a standalone installer. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.6** and **Install 0.1.6 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.6/SkyGlide-0.1.6-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
-- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.6/SkyGlide-0.1.6-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
+- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.7** and **Install 0.1.7 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.7/SkyGlide-0.1.7-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.7/SkyGlide-0.1.7-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
 The in-app updater verifies an Ed25519 signature for each platform. The Windows preview has no Authenticode publisher certificate. The public Mac preview is ad hoc signed, the PKG is unsigned and neither is notarized by Apple. macOS may block the package or request fresh input permissions. Keep system protections enabled. If your Mac uses a locally certificate-signed build, keep the same identity when upgrading. Its updater will reject a replacement with an ad hoc signature.
 
@@ -17,9 +17,9 @@ The in-app updater verifies an Ed25519 signature for each platform. The Windows 
 
 1. Run SkyGlide on two computers on the same trusted network. Left-click the tray or menu bar icon.
 2. Select **Pair a computer** on both. Make sure both names and all six digits match before choosing **Codes match** on each computer. Cancel if anything looks unfamiliar. Pairing gives each computer permission to control the other.
-3. In **Settings**, drag the numbered screens left or right to match your desk on each computer. The local screen says **This PC** or **This Mac**. SkyGlide recognizes the operating system independently of the name. Click **Done**, then close both panels. Open panels pause incoming control.
-4. Move to an outside left or right edge, or click a connected computer in the panel. The mouse and keyboard symbols show where input goes. **Keyboard follows mouse** starts off.
-5. **Press Esc twice within 400 ms** to return control. With automatic switching off, use the list to switch and double Esc to come back.
+3. On the main panel, drag the numbered screens left or right to match your desk. With two computers, click **Swap sides** to reverse the order in one step. Set the same order on each computer. The local screen says **This PC** or **This Mac**.
+4. Move to an outside left or right edge, or click a connected screen in the panel. The main panel closes on handoff. Settings, pairing, renaming and removal pause automatic switching and incoming control. The mouse and keyboard symbols show where input goes. **Keyboard follows mouse** starts off.
+5. **Press Esc twice within 400 ms** to return control. With automatic switching off, click a connected screen to switch and double Esc to come back.
 
 Pair each additional computer directly with the computers whose mouse you want to use. Each source keeps its own layout, with up to six computers in a row including itself. Its own monitors keep their operating system layout. SkyGlide skips offline computers and ignores screen corners and active drags.
 

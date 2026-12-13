@@ -212,7 +212,18 @@ impl Host {
             self.app.stop();
         }
         self.refresh_input();
-        self.app.tick();
+        if !self.app.open && self.fly.is_some() {
+            self.close();
+        }
+        self.app.tick(|| {
+            if self.fly.as_ref().is_some_and(|f| f.panel.pressed.is_some()) {
+                return false;
+            }
+            if let Some(f) = self.fly.take() {
+                f.surface.close();
+            }
+            true
+        });
         if let Some(animation) = ui::ripple::Animation::next(
             &mut self.app.engine,
             self.pulse.as_ref().map(|p| &p.animation),
@@ -323,8 +334,9 @@ impl Host {
                         && y < (r.y + r.h) as f64
                 })
                 .unwrap_or(&self.app.engine.screens.0[0]);
-            let x = (x - ui::W as f64 / 2.)
-                .min((d.x + d.w) as f64 - ui::W as f64 - 8.)
+            let width = ui::panel_width(&self.app) as f64;
+            let x = (x - width / 2.)
+                .min((d.x + d.w) as f64 - width - 8.)
                 .max(d.x as f64 + 8.);
             (
                 x - ui::M as f64,

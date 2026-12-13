@@ -35,6 +35,8 @@ const LOST: u32 = WM_APP + 15;
 const TICK: usize = 1;
 const FRAME: usize = 2;
 const RIPPLE: usize = 3;
+const OPEN_RETRY: usize = 4;
+const ICON_ID: u32 = 1;
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 static POSTED: AtomicBool = AtomicBool::new(false);
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
@@ -94,6 +96,7 @@ struct Host {
     restart: u32,
     tip: String,
     tray_retry: Option<Instant>,
+    open_attempts: u8,
     watch: bool,
 }
 struct Pulse {
@@ -180,6 +183,40 @@ struct Fly {
     work: RECT,
     tracking: bool,
 }
+unsafe fn tray_anchor(hwnd: HWND) -> Option<Point> {
+    let id = NOTIFYICONIDENTIFIER {
+        cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+        hWnd: hwnd,
+        uID: ICON_ID,
+        guidItem: zeroed(),
+    };
+    let mut r: RECT = zeroed();
+    if Shell_NotifyIconGetRect(&id, &mut r) < 0 || r.right <= r.left || r.bottom <= r.top {
+        return None;
+    }
+    let p = POINT {
+        x: r.left + (r.right - r.left) / 2,
+        y: r.top + (r.bottom - r.top) / 2,
+    };
+    (!MonitorFromPoint(p, MONITOR_DEFAULTTONULL).is_null()).then_some(Point { x: p.x, y: p.y })
+}
+
+fn tray_fallback(monitor: &RECT, work: &RECT) -> Point {
+    // Explorer may not yet expose a rectangle for a new or hidden icon.
+    Point {
+        x: if work.left > monitor.left {
+            work.left
+        } else {
+            work.right - 1
+        },
+        y: if work.top > monitor.top {
+            work.top
+        } else {
+            work.bottom - 1
+        },
+    }
+}
+
 fn place(anchor: Point, work: &RECT, w: i32, h: i32, s: f32) -> (i32, i32) {
     let m = (ui::M * s).round() as i32;
     let x = (anchor.x - w / 2).clamp(
@@ -188,7 +225,7 @@ fn place(anchor: Point, work: &RECT, w: i32, h: i32, s: f32) -> (i32, i32) {
     );
     let top = anchor.y - h + m - (12. * s) as i32;
     let y = if top < work.top - m && anchor.y < work.top + 64 {
-        anchor.y - m + 12
+        anchor.y - m + (12. * s) as i32
     } else {
         top
     };
@@ -201,12 +238,12 @@ fn place(anchor: Point, work: &RECT, w: i32, h: i32, s: f32) -> (i32, i32) {
     )
 }
 impl Fly {
-    unsafe fn new(app: &App) -> Option<Self> {
-        let anchor = input::cursor();
+    unsafe fn new(app: &App, anchor: Option<Point>) -> Option<Self> {
+        let point = anchor.unwrap_or_default();
         let mon = MonitorFromPoint(
             POINT {
-                x: anchor.x,
-                y: anchor.y,
+                x: point.x,
+                y: point.y,
             },
             MONITOR_DEFAULTTONEAREST,
         );
@@ -216,6 +253,7 @@ impl Fly {
             return None;
         }
         let work = mi.rcWork;
+        let anchor = anchor.unwrap_or_else(|| tray_fallback(&mi.rcMonitor, &work));
         let (mut dx, mut dy) = (96, 96);
         GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let s = (dx as f32 / 96.)
@@ -285,7 +323,7 @@ impl Host {
         let mut data: NOTIFYICONDATAW = zeroed();
         data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
         data.hWnd = self.hwnd;
-        data.uID = 1;
+        data.uID = ICON_ID;
         data.uCallbackMessage = TRAY;
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         if action == NIM_DELETE {
@@ -374,7 +412,8 @@ impl Host {
             SetTimer(self.hwnd, TICK, if self.watch { 50 } else { 500 }, None);
         }
         if let Some(hooks) = &mut self.hooks {
-            let armed = !self.app.open && self.app.engine.needs_edge_motion(&self.app.route);
+            let armed =
+                self.app.allows_switch() && self.app.engine.needs_edge_motion(&self.app.route);
             if !hooks.track_edge(self.hwnd, armed) && armed {
                 self.app.warning = Some("Edge unavailable. Select a computer manually.");
                 self.app.engine.cancel_pressure();
@@ -401,13 +440,25 @@ impl Host {
         KillTimer(self.hwnd, FRAME);
         ShowWindow(self.hwnd, SW_HIDE);
     }
-    unsafe fn open(&mut self) {
+    unsafe fn open(&mut self, clicked: bool) {
+        KillTimer(self.hwnd, OPEN_RETRY);
+        let anchor = tray_anchor(self.hwnd).or_else(|| clicked.then(input::cursor));
+        // After an update the mouse is still over the old Install button.
+        // Give Explorer a short chance to publish the new icon before drawing.
+        if anchor.is_none()
+            && self.open_attempts < 6
+            && SetTimer(self.hwnd, OPEN_RETRY, 50, None) != 0
+        {
+            self.open_attempts += 1;
+            return;
+        }
+        self.open_attempts = 0;
         if self.fly.is_some() {
             self.close();
             return;
         }
         self.app.show();
-        if let Some(mut f) = Fly::new(&self.app) {
+        if let Some(mut f) = Fly::new(&self.app, anchor) {
             f.render(self.hwnd);
             self.fly = Some(f);
             ShowWindow(self.hwnd, SW_SHOW);
@@ -416,6 +467,24 @@ impl Host {
         } else {
             self.app.close()
         }
+    }
+    unsafe fn tick(&mut self) {
+        input::flush_releases(&mut self.app);
+        if !self.app.open && self.fly.is_some() {
+            self.close();
+        }
+        self.app.tick(|| {
+            if self.fly.as_ref().is_some_and(|f| f.panel.pressed.is_some())
+                || GetCapture() == self.hwnd
+            {
+                return false;
+            }
+            self.fly = None;
+            KillTimer(self.hwnd, FRAME);
+            ShowWindow(self.hwnd, SW_HIDE);
+            true
+        });
+        self.refresh();
     }
     unsafe fn click(&mut self, a: Action) {
         match self.app.click(a, input::cursor()) {
@@ -441,14 +510,14 @@ impl Host {
             }
             PUMP => {
                 POSTED.store(false, Ordering::Release);
-                input::flush_releases(&mut self.app);
-                self.app.tick();
-                self.refresh()
+                self.tick()
             }
-            WM_TIMER if w == TICK => {
-                input::flush_releases(&mut self.app);
-                self.app.tick();
-                self.refresh()
+            WM_TIMER if w == TICK => self.tick(),
+            WM_TIMER if w == OPEN_RETRY => {
+                KillTimer(self.hwnd, OPEN_RETRY);
+                if self.open_attempts > 0 && self.fly.is_none() {
+                    self.open(false);
+                }
             }
             WM_TIMER if w == RIPPLE => {
                 if !self
@@ -471,12 +540,12 @@ impl Host {
                     .take()
                     .is_none_or(|t| t.elapsed() > Duration::from_millis(280))
                 {
-                    self.open()
+                    self.open(true)
                 }
             }
             OPEN => {
                 if self.fly.is_none() {
-                    self.open()
+                    self.open(false)
                 }
             }
             WM_NCHITTEST => {
@@ -693,6 +762,7 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             restart: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             tip: String::new(),
             tray_retry: None,
+            open_attempts: 0,
             watch: false,
         };
         host.tray(NIM_ADD);

@@ -6,7 +6,6 @@ use crate::{
     app::{Action, App, InputStatus, Page},
     config::MAX,
     draw::*,
-    engine::Role,
     glass,
     name_field::NameField,
     text::{self, Font},
@@ -20,8 +19,16 @@ use Action::*;
 pub const W: f32 = 320.;
 pub const M: f32 = 36.;
 const X: f32 = 12.;
-const WIDTH: f32 = W - X * 2.;
 type Rect = [f32; 4];
+
+pub fn panel_width(app: &App) -> f32 {
+    let row_width = 40. + 104. * app.cfg.row.len() as f32;
+    match app.page {
+        Page::Settings => row_width.max(360.),
+        Page::Home => row_width.max(W),
+        _ => W,
+    }
+}
 
 struct Scene {
     slots: Vec<(Action, Rect)>,
@@ -103,13 +110,16 @@ impl Scene {
             self.text(start + space, cy, w - space - 4., label, Font::Body, c)
         }
     }
+    fn screens(&mut self, app: &App, y: f32) {
+        let row = Row::new(app, self.w, y + 8.);
+        for (i, p) in app.cfg.row.iter().enumerate() {
+            self.slots.push((Pick(p.id), row.rect(i)));
+        }
+        self.row = Some(row);
+    }
     fn build(app: &App) -> Self {
         use Part::*;
-        let w = if app.page == Page::Settings {
-            (40. + 104. * app.cfg.row.len() as f32).max(360.)
-        } else {
-            W
-        };
+        let w = panel_width(app);
         let width = w - 2. * X;
         let mut v = Self {
             w,
@@ -119,7 +129,9 @@ impl Scene {
             h: 0.,
         };
         let cfg = &app.cfg;
+        let paired = cfg.row.len() > 1;
         let header = match app.page {
+            Page::Home if paired => ("SkyGlide", "Click to control · Drag to arrange"),
             Page::Home => ("SkyGlide", "Mouse and keyboard sharing"),
             Page::Settings => ("Settings", "Drag screens to match your desk"),
             Page::Pair => ("Pair a computer", "Private network · SkyGlide"),
@@ -136,7 +148,6 @@ impl Scene {
         v.text(64., 28., 236., header.0, Font::Title, ink());
         v.text(64., 48., 236., header.1, Font::Small, muted());
         let mut y = 64.;
-        let paired = cfg.row.len() > 1;
         let (warn_text, action): (_, Option<Action>) = if matches!(app.page, Page::Rename(_)) {
             (app.warning, None)
         } else if app.network_failed {
@@ -194,85 +205,22 @@ impl Scene {
         let mut foot = format!("{} connected", app.route.row.len() - 1);
         match app.page {
             Page::Home => {
-                v.parts.push(Card(y, 54. * cfg.row.len() as f32));
-                let active = if app.engine.sending() {
-                    app.engine.peer.unwrap_or(cfg.me)
-                } else {
-                    cfg.me
-                };
-                let keyboard = if app.engine.keys && app.engine.role == Role::Receiver {
-                    app.engine.peer.unwrap_or(cfg.me)
-                } else if app.engine.keys {
-                    active
-                } else {
-                    cfg.me
-                };
-                for (i, p) in cfg.row.iter().enumerate() {
-                    let here = p.id == cfg.me;
-                    let online = app.online(&p.id);
-                    let r = [X + 2., y + 2., WIDTH - 4., 50.];
-                    if online {
-                        v.slots.push((Select(p.id), r))
-                    }
-                    if i > 0 {
-                        v.parts.push(Line(64., y))
-                    }
-                    if p.id == active && paired {
-                        v.parts
-                            .push(Fill(r, ACCENT, if theme() == 1 { 26 } else { 44 }))
-                    }
-                    let color = if !online {
-                        dimmed()
-                    } else if p.mac {
-                        0xb6a3ff
-                    } else if here {
-                        0x7dacff
-                    } else {
-                        0x45cbb0
-                    };
-                    v.parts.push(Tile(
-                        y + 27.,
-                        if p.mac { Icon::Laptop } else { Icon::Display },
-                        color,
-                    ));
-                    let desc = if here {
-                        if p.mac {
-                            "This Mac"
-                        } else {
-                            "This PC"
-                        }
-                    } else if !online {
-                        "Offline"
-                    } else if p.mac {
-                        "macOS"
-                    } else {
-                        "Windows"
-                    };
-                    v.text(
-                        64.,
-                        y + 18.,
-                        176.,
-                        p.label(),
-                        Font::Strong,
-                        if online { ink() } else { muted() },
-                    );
-                    v.parts.push(Dot(y + 36., online));
-                    v.text(77., y + 36., 168., desc, Font::Small, muted());
-                    if p.id == active {
-                        v.symbol(
-                            if keyboard == active { 260. } else { 286. },
-                            y + 27.,
-                            Icon::Mouse,
-                            tool_ink(),
-                        )
-                    }
-                    if p.id == keyboard {
-                        v.symbol(286., y + 27., Icon::Keyboard, tool_ink())
-                    }
-                    y += 54.;
-                }
-                y += 10.;
                 if paired {
+                    let two = cfg.row.len() == 2;
+                    let height = if two { 160. } else { 122. };
+                    v.parts.push(Card(y, height));
+                    v.screens(app, y);
+                    if two {
+                        v.parts.push(Line(20., y + 120.));
+                        v.button(
+                            [X + 5., y + 123., width - 10., 34.],
+                            SwapSides,
+                            "Swap sides",
+                            Some(Icon::Swap),
+                            false,
+                        );
+                    }
+                    y += height + 10.;
                     v.parts.push(Card(y, 84.));
                     for (index, (a, label, i)) in [
                         (Auto, "Auto switch", Icon::Swap),
@@ -284,13 +232,29 @@ impl Scene {
                         if index > 0 {
                             v.parts.push(Line(24., y))
                         }
-                        v.slots.push((a, [X + 2., y + 2., WIDTH - 4., 38.]));
+                        v.slots.push((a, [X + 2., y + 2., width - 4., 38.]));
                         v.symbol(32., y + 21., i, muted());
                         v.text(51., y + 21., 198., label, Font::Body, soft());
                         v.parts.push(Toggle(y + 21., index));
                         y += 42.;
                     }
                 } else {
+                    let p = cfg.local();
+                    v.parts.push(Card(y, 54.));
+                    v.slots
+                        .push((Select(p.id), [X + 2., y + 2., width - 4., 50.]));
+                    let (device, color, label) = if p.mac {
+                        (Icon::Laptop, 0xb6a3ff, "This Mac")
+                    } else {
+                        (Icon::Display, 0x7dacff, "This PC")
+                    };
+                    v.parts.push(Tile(y + 27., device, color));
+                    v.text(64., y + 18., 176., p.label(), Font::Strong, ink());
+                    v.parts.push(Dot(y + 36., true));
+                    v.text(77., y + 36., 168., label, Font::Small, muted());
+                    v.symbol(260., y + 27., Icon::Mouse, tool_ink());
+                    v.symbol(286., y + 27., Icon::Keyboard, tool_ink());
+                    y += 64.;
                     v.parts.push(Card(y, 82.));
                     v.text(
                         24.,
@@ -314,12 +278,8 @@ impl Scene {
                 }
             }
             Page::Settings => {
-                let row = Row::new(app, w, y + 8.);
                 v.parts.push(Card(y, 166.));
-                for (i, p) in cfg.row.iter().enumerate() {
-                    v.slots.push((Pick(p.id), row.rect(i)));
-                }
-                v.row = Some(row);
+                v.screens(app, y);
                 y += 122.;
                 v.parts.push(Line(24., y));
                 let device = cfg
@@ -566,9 +526,15 @@ impl Scene {
         match app.page {
             Page::Home => {
                 v.text(21., f + 16., 97., foot, Font::Small, muted());
-                v.button([123., f, 78., 32.], Quit, "Quit", Some(Icon::Quit), false);
                 v.button(
-                    [206., f, 100., 32.],
+                    [w - 197., f, 78., 32.],
+                    Quit,
+                    "Quit",
+                    Some(Icon::Quit),
+                    false,
+                );
+                v.button(
+                    [w - 114., f, 100., 32.],
                     Settings,
                     "Settings",
                     Some(Icon::Cog),

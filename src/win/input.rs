@@ -134,7 +134,7 @@ unsafe fn dragging(keyboard: bool) -> bool {
 }
 
 pub unsafe fn edge_move(app: &mut crate::app::App, handle: LPARAM) {
-    if app.open || !app.engine.needs_edge_motion(&app.route) {
+    if !app.allows_switch() || !app.engine.needs_edge_motion(&app.route) {
         return;
     }
     let mut packet: RAWINPUT = zeroed();
@@ -241,7 +241,7 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                         return true;
                     }
-                    if !app.open && (app.cfg.auto || app.engine.cursor_peer().is_some()) {
+                    if app.allows_switch() && (app.cfg.auto || app.engine.cursor_peer().is_some()) {
                         let old = cursor();
                         if old == p && (app.engine.active() || app.engine.hidden()) {
                             return app.engine.hidden();
