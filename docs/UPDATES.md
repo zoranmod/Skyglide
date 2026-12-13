@@ -1,10 +1,13 @@
 # Publishing a signed update
 
-1. Increase the version in Cargo.toml and Cargo.lock. Use a numeric version such as `0.1.2` and a GitHub tag such as `v0.1.2`. Verify both native jobs for the exact commit.
-2. Prepare `SkyGlide-0.1.2-Windows-x64.exe`, `SkyGlide-0.1.2-Windows-x64.zip`, `SkyGlide-0.1.2-macOS-Universal.zip`, `SkyGlide-0.1.2-Windows-Setup.exe` and `SkyGlide-0.1.2-macOS-Installer.pkg` in one folder. Keep the Mac ZIP produced by ditto intact. Check the build artifacts and their digests before signing.
-3. Under the original Windows signing profile, use Python with the cryptography package to run `python tools/sign_update.py 0.1.2 PATH_TO_FOLDER`. The script creates `SkyGlide-updates.json`. Its Ed25519 signatures bind each exact file name, byte length and SHA-256. The Windows updater downloads the EXE and the Mac updater downloads the universal ZIP.
-4. Attach all five packages and the signed manifest to the GitHub release for that tag. Keep the signing identity private. Before publishing, download the five packages and manifest from the draft to `target/desktop-update` and run `cargo test --locked staged_desktop_update -- --ignored --nocapture`.
-5. For an ad hoc preview with a local Apple Development installation, complete [Local preview updates](#local-preview-updates) on the signing Mac before publishing. Check `cargo test --locked public_downloads -- --ignored --nocapture` from the published revision to verify all five live downloads without installing them.
+## Desktop previews from 0.1.9
+
+1. Bump Cargo.toml and Cargo.lock, push to main, and verify both desktop jobs for the exact commit. Create an unpublished GitHub prerelease tagged `vVERSION` targeting its full 40-character commit SHA. Use an authenticated GitHub CLI on both machines. Set `SKYGLIDE_GH` to its absolute path if it is outside PATH.
+2. In an empty staging directory collect the five public artifacts from that build. Use `SkyGlide-VERSION-` followed by `Windows-x64.exe`, `Windows-x64.zip`, `Windows-Setup.exe`, `macOS-Universal.zip` and `macOS-Installer.pkg`. Keep the original Mac ZIP intact. Verify the build and each artifact digest before signing.
+3. Under the original Windows signing profile, run `python tools/sign_update.py VERSION DIRECTORY` with Python and cryptography. Upload the five files and `SkyGlide-updates.pending.json` unchanged to the draft. Keep the signing identity and all development builds private.
+4. Wait for the [Mac checker](#local-preview-updates) to rename the manifest to `SkyGlide-updates.json`. If the Mac is asleep, offline or cannot sign, leave the draft unpublished. Never rename the manifest manually. A pending manifest does not qualify for in-app updates.
+5. Download all six files from the ready draft into `target/desktop-update`. Run `cargo test --locked staged_desktop_update -- --ignored --nocapture`. Once publication has been authorized, run `python tools/preview.py publish VERSION FULL_COMMIT_SHA` on Windows or the Mac. The command checks the draft, signatures, all five downloads, main and CI before publishing the prerelease. Direct publication via the GitHub UI or a different API client bypasses this check.
+6. Verify the published files with `cargo test --locked public_downloads -- --ignored --nocapture`. The Windows updater uses the EXE and macOS uses the universal ZIP.
 
 The verification key is in `assets/update.pub`. The private signing identity in `.signing/release.ed25519.dpapi` is protected by the Windows user profile. Keep a secure backup of the identity and the profile required to decrypt it. Changing the verification key requires a migration signed by the previous identity or a manual install. Never publish the private file or a device settings file.
 
@@ -26,23 +29,10 @@ Run `cargo test --locked check_mac_update_bundle -- --ignored` on the signing ma
 
 ## Local preview updates
 
-The owner's Mac has a one-time local 0.1.7 build with this updater. The public 0.1.7 tag predates this change. Include the updater code in subsequent builds. To bootstrap another development Mac, build once with `SKYGLIDE_LOCAL_UPDATES=1 SKYGLIDE_SIGN="Apple Development" sh mac/bundle.sh --universal` and install the resulting app with the same identity. Leave the flag unset for public builds.
+This is an optional maintainer tool for the ad hoc preview channel. Public installations never need the checker. Bootstrap the signing Mac once with `SKYGLIDE_LOCAL_UPDATES=1 SKYGLIDE_SIGN="Apple Development" sh mac/bundle.sh --universal` and install that build. Keep the local flag unset on CI. The public plist advertises the protocol separately from the opt-in.
 
-For each new ad hoc desktop preview, run the following on the owner's Mac after staging the signed draft and before publishing. Use the same Apple Development identity as the installed app.
+Run `python3 mac/install-preview-watcher.py` on the signing Mac with Xcode command line tools and authenticated GitHub CLI. The per-user launch agent checks every five minutes while logged in. It runs a fixed local copy of the checker. Rerun the installer after reviewing checker changes. Use `python3 mac/install-preview-watcher.py --disable` to unload it. Logs are under `~/Library/Application Support/SkyGlidePreview/`. To check a specific draft immediately use `python3 tools/preview.py prepare VERSION FULL_COMMIT_SHA`.
 
-```sh
-SKYGLIDE_SIGN="Apple Development" sh mac/prepare-local-update.sh
-```
+Only pending desktop preview drafts are processed. The checker verifies CI, all five Ed25519 signatures and GitHub digests, downloads the Mac ZIP, checks bundle identity, version and both architectures, and signs a private copy with the installed Apple Development identity. It rechecks the signature and source hash before renaming the draft manifest. It never uploads the private copy, installs the app or publishes a release. The checker cannot substitute for Developer ID signing and notarization.
 
-The script verifies the Ed25519 manifest and staged files, extracts the exact public ZIP, adds the ZIP's SHA-256 and local opt-in to the plist and signs that copy. It stores the result under `~/Library/Application Support/SkyGlideUpdates/<sha256>/SkyGlide.update`. Keep that folder private. Upload only the original release assets. If the public ZIP changes, prepare the new digest before publishing.
-
-The usual **Check for updates → Download → Install and restart** flow still verifies the GitHub release. An opted-in app uses the local copy only for a verified ad hoc preview. It checks the local signature against the installed identity, version, executable, bundle ID and source digest before and after copying. An absent package shows **Local update not prepared**. Prepare it and retry. The app never signs downloaded code.
-
-To test with a disposable cache, use an opted-in `target/SkyGlide.app` and run these commands with the staged files. The test swaps throwaway copies without launching them.
-
-```sh
-export SKYGLIDE_PREPARE_HOME="$(mktemp -d "$PWD/target/local-update-test.XXXXXXXX")"
-SKYGLIDE_SIGN="Apple Development" sh mac/prepare-local-update.sh
-cargo test --locked local_mac_preview -- --ignored
-unset SKYGLIDE_PREPARE_HOME
-```
+The private cache is `~/Library/Application Support/SkyGlideUpdates/<sha256>/SkyGlide.update`. The opted-in updater verifies both the GitHub release and this local package. If the cache is lost, stage all six signed files for the matching version in `target/desktop-update` and run `sh mac/prepare-local-update.sh` on that revision. To test against an isolated cache, export `SKYGLIDE_PREPARE_HOME` pointing to a temporary directory before recovery and run `cargo test --locked local_mac_preview -- --ignored` with an opted-in target/SkyGlide.app.

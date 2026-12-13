@@ -31,6 +31,8 @@ I've tested SkyGlide on the two computers I have. I'd love help testing larger s
 
 ## Install
 
+> **Before trying the Mac preview** — Apple has not notarized this build. Gatekeeper can block both the installer and the ZIP app. Keep system protections enabled. Public updates do not need a private signing certificate or access to the developer’s Mac.
+
 Quit any running copy before using a standalone installer. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
 - **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.9** and **Install 0.1.9 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.9/SkyGlide-0.1.9-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.

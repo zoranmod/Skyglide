@@ -7,9 +7,11 @@ import ctypes as ct
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import re
 import sys
+import zipfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import (
@@ -64,6 +66,16 @@ def init():
 def sign(version, folder, *, windows_only=False):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise SystemExit("Expected a numeric release version.")
+    output = folder / ("SkyGlide-updates.json" if windows_only else "SkyGlide-updates.pending.json")
+    if not windows_only:
+        if (folder / "SkyGlide-updates.json").exists():
+            raise SystemExit("Use a clean staging folder without an old final manifest.")
+        with zipfile.ZipFile(folder / f"SkyGlide-{version}-macOS-Universal.zip") as z:
+            info = plistlib.loads(z.read("SkyGlide.app/Contents/Info.plist"))
+        if (info.get("SkyGlidePreviewProtocol") != 1 or "SkyGlideLocalUpdates" in info
+                or info.get("CFBundleIdentifier") != "com.zoranmod.skyglide"
+                or info.get("CFBundleShortVersionString") != version):
+            raise SystemExit("Expected the public Mac build with preview updater support.")
     key = Ed25519PrivateKey.from_private_bytes(dpapi(SECRET.read_bytes(), False))
     if pub(key) != PUBLIC.read_text(encoding="ascii").strip():
         raise SystemExit("The public key does not match.")
@@ -79,9 +91,12 @@ def sign(version, folder, *, windows_only=False):
         signature = key.sign(payload)
         key.public_key().verify(signature, payload)
         manifest[name] = dict(size=len(data), sha256=digest, signature=signature.hex())
-    (folder / "SkyGlide-updates.json").write_text(
+    output.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="ascii"
     )
+    print(f"Created {output.name}")
+    if not windows_only:
+        print("Attach it unchanged to the draft. Wait for the Mac before publishing with tools/preview.py.")
 
 
 if __name__ == "__main__":
