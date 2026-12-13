@@ -7,7 +7,10 @@ $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'SkyGlide.lnk'
 $settings = Join-Path $env:APPDATA 'SkyGlide\devices.v1'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function Test-SkyGlideLogin {
-    return [bool](Get-ItemPropertyValue -LiteralPath $runKey -Name 'SkyGlide' -ErrorAction SilentlyContinue)
+    # A fresh user may have neither the key nor a SkyGlide value. Check
+    # names so even an empty, unexpected startup entry fails this test.
+    if (-not (Test-Path -LiteralPath $runKey)) { return $false }
+    return (Get-Item -LiteralPath $runKey -ErrorAction Stop).GetValueNames() -contains 'SkyGlide'
 }
 function Invoke-SkyGlideInstaller([string] $Path) {
     $result = Start-Process -FilePath $Path -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -WindowStyle Hidden -Wait -PassThru

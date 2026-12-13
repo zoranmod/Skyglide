@@ -6,6 +6,11 @@ Use two unlocked computers with local input available. Leave applications contai
 - [ ] Check Start at login is off by default. Turn it on, sign out and back in. Verify one menu bar or tray icon and no popup. Turn it off and confirm it stays off after the next sign-in. On Mac, also check the approval flow in Login Items.
 - [ ] Pair a Windows PC and a Mac. Verify that cancelling at either end leaves no new access. Reopen pairing and confirm the same six digits on both.
 - [ ] Allow the necessary Mac input permissions. Check that no screen recording permission is requested. Reopen the app if macOS asks.
+- [ ] Upgrade both computers from a horizontal layout. Confirm the old order, names, pairings and toggles remain intact.
+- [ ] Drag a computer onto Above and Below. Verify resizing, reopening, swapping, cancelling a drag with Esc and returning a tile to the row. Try Shift + Up/Down in Settings.
+- [ ] Cross top and bottom in both directions at 25%, 50% and 75% width. Check wave position and relative arrival on different resolutions. Repeat with resistance off and with the keyboard staying local.
+- [ ] Test three to six independent computers, including a cross. From the centre try each occupied edge and return. Try travelling from one remote computer through the centre to a third. Disconnect a peer and check the remaining routes, then reconnect.
+- [ ] On one computer with vertically stacked displays, cross an internal seam and verify that only the outer edge can switch computers.
 - [ ] With two computers, press Swap sides on the main panel. Reopen and verify the order persists. Swap back by dragging. Dropping outside or moving a little and returning to the original slot must not switch control.
 - [ ] With the main panel open at either end, push across a connected edge and verify that the panel closes and the remote cursor responds. Verify a short push stays local and settings, pairing and an active drag still block handoff.
 - [ ] On Windows, update with the pointer left over Install. Verify the first panel opens at the notification icon on the correct screen. Check again with a hidden icon, a top taskbar and secondary monitors at another DPI.

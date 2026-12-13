@@ -5,6 +5,12 @@
 # Local configuration and signing material
 /.signing/
 *.dpapi
+*.log
+devices.v1
+devices.v1.*
+*.pem
+*.p8
+*.mobileprovision
 .env
 .env.*
 !.env.example

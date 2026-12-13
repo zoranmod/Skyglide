@@ -258,7 +258,7 @@ impl Fly {
         GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let s = (dx as f32 / 96.)
             .clamp(0.75, 4.)
-            .min((work.bottom - work.top - 8) as f32 / 598.)
+            .min((work.bottom - work.top - 8) as f32 / 666.)
             .max(0.65);
         let mut motion: i32 = 1;
         SystemParametersInfoW(
@@ -650,6 +650,11 @@ impl Host {
                     VK_ESCAPE if f.panel.cancel_drag() => {
                         ReleaseCapture();
                         f.render(self.hwnd);
+                    }
+                    VK_UP | VK_DOWN if GetKeyState(VK_SHIFT as i32) < 0 => {
+                        if let Some(action) = f.panel.vertical(w as u16 == VK_UP) {
+                            self.click(action)
+                        }
                     }
                     VK_LEFT | VK_RIGHT => {
                         if let Some(action) = f.panel.reorder(w as u16 == VK_RIGHT) {

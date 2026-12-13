@@ -190,6 +190,7 @@ fn two_approvals_reconnect_send_input_and_release() {
         h: 1440,
     }]));
     let r = Route {
+        cells: Vec::new(),
         me: a.me,
         row: vec![a.me, b.me],
         auto: true,
@@ -197,6 +198,7 @@ fn two_approvals_reconnect_send_input_and_release() {
         keyboard: true,
     };
     let other = Route {
+        cells: Vec::new(),
         me: b.me,
         row: r.row.clone(),
         auto: true,

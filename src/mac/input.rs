@@ -371,9 +371,12 @@ extern "C" fn event(_: Ref, kind: u32, e: Ref, _: *mut c_void) -> Ref {
             }
             if dx != 0 || dy != 0 {
                 let drag = kind != 5 || CGEventGetFlags(e) & 0x1e0000 != 0;
-                let hidden = app.local_move(
+                let hidden = app.local_motion(
                     parked.map_or_else(|| position(e), |p| p.wake),
-                    dx as i32,
+                    Point {
+                        x: dx as i32,
+                        y: dy as i32,
+                    },
                     drag,
                 );
                 LOCATION.with(|l| l.set(None));

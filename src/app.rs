@@ -62,6 +62,7 @@ pub enum Action {
     Theme(u8),
     Pick(Id),
     Place(Id, usize),
+    Position(Id, crate::layout::Position),
     SwapSides,
     Login,
     Rename(Id),
@@ -125,6 +126,7 @@ impl App {
         let route = Route {
             me: cfg.me,
             row: vec![cfg.me],
+            cells: Vec::new(),
             auto: cfg.auto,
             edge_resistance: cfg.edge_resistance,
             keyboard: cfg.keyboard,
@@ -207,13 +209,14 @@ impl App {
         self.route.auto = self.cfg.auto;
         self.route.edge_resistance = self.cfg.edge_resistance;
         self.route.keyboard = self.cfg.keyboard;
-        self.route.row = self
-            .cfg
-            .row
-            .iter()
-            .map(|p| p.id)
-            .filter(|id| *id == self.cfg.me || self.links.contains_key(id))
-            .collect();
+        self.route.cells.clear();
+        self.route.row.clear();
+        for (cell, p) in self.cfg.cells().into_iter().zip(&self.cfg.row) {
+            if p.id == self.cfg.me || self.links.contains_key(&p.id) {
+                self.route.cells.push(cell);
+                self.route.row.push(p.id);
+            }
+        }
         if let Some(a) = &self.access {
             a.update(&self.cfg, self.pairing.as_ref().map(|p| p.expires))
         }
@@ -351,6 +354,14 @@ impl App {
             {
                 self.selected = id
             }
+            Action::Position(id, pos)
+                if self.open && matches!(self.page, Page::Home | Page::Settings) =>
+            {
+                if cfg.position(id, pos) {
+                    self.selected = id;
+                    self.save(cfg);
+                }
+            }
             Action::Place(id, at)
                 if self.open
                     && matches!(self.page, Page::Home | Page::Settings)
@@ -359,8 +370,7 @@ impl App {
                 if let Some(from) = cfg.row.iter().position(|p| p.id == id) {
                     self.selected = id;
                     if at != from {
-                        let peer = cfg.row.remove(from);
-                        cfg.row.insert(at, peer);
+                        cfg.place(from, at);
                         self.save(cfg);
                     }
                 }
@@ -404,6 +414,7 @@ impl App {
                 if let Page::Forget(id) = self.page {
                     if id != cfg.me {
                         cfg.row.retain(|p| p.id != id);
+                        cfg.normalize_layout();
                         if self.save(cfg) {
                             self.links.remove(&id);
                             self.selected = self.cfg.me;
@@ -489,7 +500,7 @@ impl App {
                             return;
                         }
                         let mut cfg = self.cfg.clone();
-                        cfg.row.push(link.peer.clone());
+                        cfg.add_peer(link.peer.clone());
                         if !self.save(cfg) {
                             self.cancel_pair();
                             return;
@@ -621,14 +632,18 @@ impl App {
         }
         eat
     }
+    #[cfg(test)]
     pub fn local_move(&mut self, p: Point, dx: i32, drag: bool) -> bool {
+        self.local_motion(p, Point { x: dx, y: 0 }, drag)
+    }
+    pub fn local_motion(&mut self, p: Point, delta: Point, drag: bool) -> bool {
         if !self.allows_switch() {
             return false;
         }
         let hidden = self.engine.hidden();
         let preview = self.engine.pressure().is_some();
         self.engine
-            .local_move(&self.route, p, dx, drag, Instant::now());
+            .local_motion(&self.route, p, delta, drag, Instant::now());
         let leaving = self.open && self.engine.hidden();
         if leaving {
             self.close();

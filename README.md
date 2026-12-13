@@ -1,15 +1,32 @@
 # SkyGlide
 
-Share a mouse between Windows PCs and Macs on a private local network. Turn **Keyboard follows mouse** on when you want to type on the other computer too.
+![SkyGlide with a MacBook Pro to the left of a Windows desktop](docs/images/skyglide.png)
 
-**Windows and macOS 0.1.7 · development preview.** [All releases](https://github.com/zoranmod/Skyglide/releases). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
+Move your mouse past the edge of one computer and keep working on another. SkyGlide lives in the Windows system tray or macOS menu bar. It runs on your local network, with optional keyboard sharing and no account or cloud relay.
+
+**[Download the 0.1.8 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.8)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
+
+### A layout that fits your desk
+
+Arrange up to six **computers** in a row or move one above and one below a central computer. The panel expands to fit the occupied rows and columns. A blue wave follows the edge you push against. Cross the top at a quarter of the screen width and the pointer enters the other computer near the same fraction of its bottom edge.
+
+<p align="center">
+  <img src="docs/images/column.png" width="36%" alt="A MacBook above a PC in dark mode">
+  <img src="docs/images/cross.png" width="44%" alt="A central desktop with computers to the left, right, above and below">
+</p>
+
+*SkyGlide rendered these examples with fictional names. Each tile represents one computer. Its physical monitors keep their existing OS layout.*
+
+### Have three or more computers?
+
+I've tested SkyGlide on the two computers I have. I'd love help testing larger setups, especially a third computer above the main one or a computer with two monitors. Please [open an issue](https://github.com/zoranmod/Skyglide/issues/new) with OS versions, display scaling, a layout using A/B/C, the edge you crossed and what happened on the way back. Leave out names, network addresses, pairing codes, keystrokes and settings files.
 
 ## Install
 
 Quit any running copy before using a standalone installer. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.7** and **Install 0.1.7 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.7/SkyGlide-0.1.7-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
-- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.7/SkyGlide-0.1.7-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
+- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.8** and **Install 0.1.8 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.8/SkyGlide-0.1.8-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.8/SkyGlide-0.1.8-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
 The in-app updater verifies an Ed25519 signature for each platform. The Windows preview has no Authenticode publisher certificate. The public Mac preview is ad hoc signed, the PKG is unsigned and neither is notarized by Apple. macOS may block the package or request fresh input permissions. Keep system protections enabled. If your Mac uses a locally certificate-signed build, keep the same identity when upgrading. Its updater will reject a replacement with an ad hoc signature.
 
@@ -17,13 +34,15 @@ The in-app updater verifies an Ed25519 signature for each platform. The Windows 
 
 1. Run SkyGlide on two computers on the same trusted network. Left-click the tray or menu bar icon.
 2. Select **Pair a computer** on both. Make sure both names and all six digits match before choosing **Codes match** on each computer. Cancel if anything looks unfamiliar. Pairing gives each computer permission to control the other.
-3. On the main panel, drag the numbered screens left or right to match your desk. With two computers, click **Swap sides** to reverse the order in one step. Set the same order on each computer. The local screen says **This PC** or **This Mac**.
-4. Move to an outside left or right edge, or click a connected screen in the panel. The main panel closes on handoff. Settings, pairing, renaming and removal pause automatic switching and incoming control. The mouse and keyboard symbols show where input goes. **Keyboard follows mouse** starts off.
-5. **Press Esc twice within 400 ms** to return control. With automatic switching off, click a connected screen to switch and double Esc to come back.
+3. Drag the numbered screens to match your desk. Drag up or down onto **Above** or **Below** to stack them. Drag a stacked computer toward **Left** or **Right** to bring it back into the row. Drop onto another screen in a stacked layout to swap them. With two computers, use **Swap sides** or **Swap positions** for a quick reversal. Repeat the arrangement on each computer you control from.
+4. Push through an outside edge toward a neighbour or click its screen in the panel. The arrow shows where the mouse goes. The solid keyboard shows where typing goes. **Keyboard follows mouse** starts off. Settings, pairing, renaming and removal pause automatic switching and incoming control.
+5. **Press Esc twice within 400 ms** to return control. With Auto switch off, choose a connected computer manually.
 
-Pair each additional computer directly with the computers whose mouse you want to use. Each source keeps its own layout, with up to six computers in a row including itself. Its own monitors keep their operating system layout. SkyGlide skips offline computers and ignores screen corners and active drags.
+Pair each additional computer directly with the computers whose mouse you want to use. The physical source chooses the route. Offline computers are skipped along the same row or column. Internal monitor seams, corners and active drags do not trigger a handoff.
 
-Drop inside the row to save the order. Press Esc during a drag or drop outside the row to cancel it. You can also select a screen and use the left and right keys. A blue ripple follows the height of the pointer at the edge. A faster push or a sudden acceleration brightens the crest and increases the rebound. The animation respects the system's reduced motion setting.
+Release on a target to save. Press Esc while dragging or drop outside to cancel. In Settings, select a computer and use ← or → for horizontal movement or Shift + ↑ / ↓ to move above or below. The edge wave respects the system's reduced motion setting.
+
+**Update every computer to 0.1.8 for vertical switching.** A vertical handoff to an older receiver can land in the middle of its screen. Use double Esc to return.
 
 ### Switching between a trackpad and a second mouse
 
@@ -33,7 +52,7 @@ When several movements arrive together, SkyGlide processes each movement and dis
 
 The computer with the physical mouse or trackpad sets resistance in both directions when both apps are updated. An older computer can still connect, but its own physical mouse can leave its screen immediately and its app cannot draw the pressure preview. Reduced motion hides the animation without changing how much movement you need.
 
-In builds from this source, moving the receiving computer's own pointer returns control to that computer. It releases any forwarded buttons and keys and ignores late input from the previous session. Crossing at an edge preserves the pointer's relative height. Manual selection in the panel starts at the center.
+In builds from this source, moving the receiving computer's own pointer returns control to that computer. It releases any forwarded buttons and keys and ignores late input from the previous session. Crossing preserves relative height at the sides and relative width at the top and bottom. Manual selection in the panel starts at the center.
 
 For coordinated hiding, check the build label at the bottom of **Settings** on both computers. After an automatic return or a change of mouse, the hidden computer waits for the other computer to hide its pointer before showing its own. A brief pause prevents accidental switching when both mice are moving. A drag keeps control until the button is released. A first click on a hidden desktop requests control without activating anything underneath. Losing the connection restores local control. On macOS, SkyGlide parks the pointer at the far right edge and covers its tip with a small panel that displays a transparent cursor. The panel steps aside for local keystrokes and returns on pointer motion. A stationary cursor can be visible at the edge during local typing. Older versions can connect but do not support the full handoff.
 
@@ -73,6 +92,10 @@ SkyGlide uses a distinct device identity, a Noise XX connection via [snow](https
 
 The app does not keep a typing history, share clipboard contents or transfer screen images. Windows samples the area under its own panel in memory for the glass material. The Mac does not sample the screen. Losing the active session releases the tracked buttons and keys. A physical click or movement on the receiving computer also takes back control.
 
+## How it works
+
+SkyGlide is written in Rust. Both systems use the same layout, input state machine and CPU renderer. The Windows app uses Win32 and raw mouse input. The Mac app uses AppKit and Core Graphics. The panel and the edge wave are drawn into small pixel buffers. A successful handoff waits for the destination to acknowledge control. Mouse movement, clicks and optional key events travel over the encrypted local connection.
+
 ## Build
 
 Use a current stable Rust toolchain. On Windows, install the MSVC build tools and Windows SDK. On macOS, install the Xcode command line tools.
@@ -88,7 +111,7 @@ On macOS, use the same signing identity on every build. For local development wi
 
 `SKYGLIDE_SIGN=-` explicitly selects ad hoc signing for disposable tests. Its identity can change on every build. See [checking input access](docs/TESTING.md#check-macos-input-access) for the diagnostic included in builds from this source.
 
-The optional `cargo test preview -- --ignored` renders sample panels under `target/previews`. The test fixtures use fictional computers. See [hardware checks](docs/TESTING.md).
+The optional `cargo test press_preview -- --ignored` renders sample panels under `target/previews`. The test fixtures use fictional computers. See [hardware checks](docs/TESTING.md).
 
 Maintainers can follow the [signed update instructions](docs/UPDATES.md) to publish a compatible release.
 

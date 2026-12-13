@@ -99,15 +99,15 @@ impl Pulse {
         if reduce_motion() {
             return None;
         }
-        use ui::ripple::{Ripple, HEIGHT, WIDTH};
+        use ui::ripple::Ripple;
         let fx = Ripple::new(animation.cue, 2.);
-        let (x, y) = fx.origin(WIDTH, HEIGHT);
+        let (x, y) = fx.origin(fx.w / 2, fx.h / 2);
         let surface = Surface::new_styled(
             Kind::Ripple,
             x as f64,
             y as f64,
-            WIDTH as f64,
-            HEIGHT as f64,
+            (fx.w / 2) as f64,
+            (fx.h / 2) as f64,
             2.,
             surface::LEVEL_FLOAT,
             false,
@@ -473,6 +473,11 @@ fn dispatch(kind: Kind, e: Ev) {
             }
             Ev::Key(k) => match k.code {
                 53 if f.panel.cancel_drag() => h.paint(),
+                125 | 126 if k.shift => {
+                    if let Some(a) = f.panel.vertical(k.code == 126) {
+                        h.click(a)
+                    }
+                }
                 123 | 124 => {
                     if let Some(a) = f.panel.reorder(k.code == 124) {
                         h.click(a)
