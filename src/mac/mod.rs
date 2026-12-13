@@ -163,7 +163,14 @@ define_class!(
             });
         }
         #[unsafe(method(check:))]
-        fn check(&self,_:Option<&AnyObject>){with_host(|h|h.tick());}
+        fn check(&self,_:Option<&AnyObject>){
+            with_host(|h| {
+                if !input::hold_cursor() {
+                    h.app.stop();
+                }
+                h.tick();
+            });
+        }
         #[unsafe(method(frame:))]
         fn frame(&self,_:Option<&AnyObject>){with_host(|h|h.paint());}
         #[unsafe(method(applicationWillTerminate:))]
@@ -201,6 +208,9 @@ impl Host {
         }
     }
     fn tick(&mut self) {
+        if !input::check_pending() {
+            self.app.stop();
+        }
         self.refresh_input();
         self.app.tick();
         if let Some(animation) = ui::ripple::Animation::next(
@@ -381,6 +391,9 @@ impl Host {
     }
 }
 fn dispatch(kind: Kind, e: Ev) {
+    if kind == Kind::Parking {
+        return;
+    }
     with_host(|h| {
         if kind == Kind::Ripple {
             if let (Some(pulse), Ev::Draw(rect)) = (&h.pulse, e) {

@@ -358,6 +358,58 @@ fn sent(e: &mut Engine, to: Id) -> Msg {
 }
 
 #[test]
+fn queued_hover_uses_the_last_position_but_keeps_every_drag_sample() {
+    let (_, mut receiver, t) = pair(true);
+    for _ in 0..64 {
+        receiver.accept(A, Input::Move(2, -1), t);
+    }
+    assert!(receiver.pending_hover());
+    assert_eq!(receiver.out, [Effect::Move(Point { x: 928, y: 386 })]);
+    assert_eq!(receiver.wave_sample(), (128, 386));
+    let button = Held::Button(0);
+    receiver.accept(A, Input::Press(button, true), t);
+    assert!(!receiver.pending_hover());
+    receiver.accept(A, Input::Move(5, 0), t);
+    receiver.accept(A, Input::Move(-2, 1), t);
+    receiver.accept(A, Input::Press(button, false), t);
+    assert_eq!(
+        receiver.out,
+        [
+            Effect::Move(Point { x: 928, y: 386 }),
+            Effect::Press(button, true),
+            Effect::Move(Point { x: 933, y: 386 }),
+            Effect::Move(Point { x: 931, y: 387 }),
+            Effect::Press(button, false),
+        ]
+    );
+}
+
+#[test]
+fn burst_preserves_clipping_and_boundary_before_reversal() {
+    let (_, mut receiver, t) = pair(true);
+    receiver.accept(A, Input::Move(-10, 0), t);
+    receiver.accept(A, Input::Move(-1200, 0), t);
+    receiver.accept(A, Input::Move(10, 0), t);
+    assert!(matches!(
+        receiver.out.as_slice(),
+        [
+            Effect::Move(Point { x: 0, .. }),
+            Effect::Send(
+                A,
+                Msg::Boundary(
+                    _,
+                    Edge {
+                        side: Side::Left,
+                        ..
+                    }
+                )
+            ),
+            Effect::Move(Point { x: 10, .. }),
+        ]
+    ));
+}
+
+#[test]
 fn repeated_round_trips_keep_one_pointer_at_the_scaled_edge() {
     for (source, dest, dir, x, entry) in [(A, B, 1, 1599, -1916), (B, A, -1, 0, -5)] {
         let (mut a, mut b) = (new(), new());

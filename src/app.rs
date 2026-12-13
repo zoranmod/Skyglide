@@ -422,6 +422,9 @@ impl App {
         Command::None
     }
     fn session(&mut self, e: Event) {
+        if !matches!(e, Event::Message(_, _, Msg::Input(_, Input::Move(..)), _)) {
+            self.flush();
+        }
         let now = Instant::now();
         match e {
             Event::Failed => {
@@ -527,7 +530,9 @@ impl App {
                     self.input == InputStatus::Ready && !self.open,
                 );
                 self.dirty |= old != self.engine.role;
-                self.flush();
+                if !self.engine.pending_hover() {
+                    self.flush();
+                }
             }
         }
     }
@@ -548,6 +553,8 @@ impl App {
             self.session(e);
             more = i == 255;
         }
+        // Never wait for another packet, paint or timer to place the pointer.
+        self.flush();
         if more {
             platform::wake()
         }

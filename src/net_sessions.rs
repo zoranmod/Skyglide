@@ -35,6 +35,52 @@ fn next(r: &Receiver<Event>) -> Event {
         }
     }
 }
+
+#[test]
+fn burst_frames_keep_exact_order_and_do_not_wait_for_a_full_batch() {
+    let a = Settings::new("A").unwrap();
+    let b = Settings::new("B").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let client = thread::spawn(move || {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        handshake(&mut stream, &a.private, true).unwrap().1
+    });
+    let mut server = listener.accept().unwrap().0;
+    let key = handshake(&mut server, &b.private, false).unwrap().1;
+    let peer = client.join().unwrap();
+    let mut messages: Vec<_> = (1..=32)
+        .map(|x| Msg::Input(1, Input::Move(x, -x)))
+        .collect();
+    messages[15] = Msg::Input(1, Input::Press(Held::Button(0), true));
+    messages[17] = Msg::Input(1, Input::Press(Held::Button(0), false));
+    messages.push(Msg::Stop(1));
+    let (tx, rx) = mpsc::sync_channel(64);
+    for &msg in &messages {
+        tx.send(msg).unwrap();
+    }
+    let (mut batch, mut plain, mut bytes) = (vec![], vec![], vec![]);
+    for count in [16, 16, 1] {
+        write_ready(
+            &mut bytes,
+            &peer,
+            rx.try_recv().unwrap(),
+            &rx,
+            &mut batch,
+            &mut plain,
+        )
+        .unwrap();
+        let mut input = io::BufReader::with_capacity(7, bytes.as_slice());
+        let mut buf = [0; LIMIT];
+        for msg in messages.drain(..count) {
+            let n = receive(&mut input, &key, &mut buf).unwrap();
+            assert_eq!(serde_json::from_slice::<Msg>(&buf[..n]).unwrap(), msg);
+        }
+        assert!(input.buffer().is_empty() && input.get_ref().is_empty());
+        bytes.clear();
+    }
+    assert!(rx.try_recv().is_err() && messages.is_empty());
+}
 fn trust(a: &mut Settings, b: &mut Settings) {
     let (ra, rb) = session(a, b, true);
     let Event::Review(left) = next(&ra) else {

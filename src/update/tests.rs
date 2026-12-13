@@ -32,16 +32,28 @@ fn windows_preview_is_only_offered_to_windows_once_published_with_manifest() {
 }
 
 const WINDOWS_ASSETS: [&str; 3] = ["Windows-x64.exe", "Windows-x64.zip", "Windows-Setup.exe"];
+const MAC_ASSETS: [&str; 2] = ["macOS-Universal.zip", "macOS-Installer.pkg"];
 
 #[test]
 #[ignore = "Checks the signed Windows release staged in target/windows-update"]
 fn staged_windows_update() {
-    let dir = Path::new("target/windows-update");
+    verify_staged(Path::new("target/windows-update"), &WINDOWS_ASSETS);
+}
+
+#[test]
+#[ignore = "Checks both platforms and the signed manifest in target/desktop-update"]
+fn staged_desktop_update() {
+    let mut names = WINDOWS_ASSETS.to_vec();
+    names.extend(MAC_ASSETS);
+    verify_staged(Path::new("target/desktop-update"), &names);
+}
+
+fn verify_staged(dir: &Path, suffixes: &[&str]) {
     let manifest = fs::read(dir.join(MANIFEST)).unwrap();
     assert!(manifest.len() <= 16384);
     let packages: HashMap<String, Signed> = serde_json::from_slice(&manifest).unwrap();
-    assert_eq!(packages.len(), WINDOWS_ASSETS.len());
-    for suffix in WINDOWS_ASSETS {
+    assert_eq!(packages.len(), suffixes.len());
+    for suffix in suffixes {
         let name = format!("SkyGlide-{CURRENT}-{suffix}");
         let signed = &packages[&name];
         signed.verify(&name, KEY).unwrap();
@@ -175,13 +187,7 @@ fn public_downloads() {
     let v = latest(&list, "0.0.0").unwrap().unwrap();
     assert_eq!(v, CURRENT);
     assert!(latest(&list, CURRENT).unwrap().is_none());
-    for suffix in [
-        "Windows-x64.exe",
-        "macOS-Universal.zip",
-        "Windows-x64.zip",
-        "Windows-Setup.exe",
-        "macOS-Installer.pkg",
-    ] {
+    for suffix in WINDOWS_ASSETS.into_iter().chain(MAC_ASSETS) {
         let name = format!("SkyGlide-{v}-{suffix}");
         let pkg = fetch_package(v.clone(), name.clone()).unwrap();
         println!("Verified {name} ({} bytes)", pkg.bytes.len());

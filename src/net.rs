@@ -256,7 +256,7 @@ fn serve(h: Arc<Host>, mut s: TcpStream, initiator: bool, expected: Tag) {
     }
 }
 
-fn put(s: &mut TcpStream, buf: &[u8]) -> Result<()> {
+fn put(s: &mut impl Write, buf: &[u8]) -> Result<()> {
     if buf.len() > LIMIT {
         return Err("oversized packet".into());
     }
@@ -266,7 +266,7 @@ fn put(s: &mut TcpStream, buf: &[u8]) -> Result<()> {
     s.write_all(&frame[..2 + buf.len()])?;
     Ok(())
 }
-fn get(s: &mut TcpStream, buf: &mut [u8; LIMIT]) -> Result<usize> {
+fn get(s: &mut impl Read, buf: &mut [u8; LIMIT]) -> Result<usize> {
     let mut len = [0; 2];
     s.read_exact(&mut len)?;
     let n = u16::from_be_bytes(len) as usize;
@@ -277,12 +277,12 @@ fn get(s: &mut TcpStream, buf: &mut [u8; LIMIT]) -> Result<usize> {
     Ok(n)
 }
 type Cipher = Arc<Mutex<TransportState>>;
-fn send(s: &mut TcpStream, key: &Cipher, plain: &[u8]) -> Result<()> {
+fn send(s: &mut impl Write, key: &Cipher, plain: &[u8]) -> Result<()> {
     let mut out = [0u8; LIMIT];
     let n = key.lock().unwrap().write_message(plain, &mut out)?;
     put(s, &out[..n])
 }
-fn receive(s: &mut TcpStream, key: &Cipher, plain: &mut [u8; LIMIT]) -> Result<usize> {
+fn receive(s: &mut impl Read, key: &Cipher, plain: &mut [u8; LIMIT]) -> Result<usize> {
     let mut packet = [0; LIMIT];
     let n = get(s, &mut packet)?;
     Ok(key.lock().unwrap().read_message(&packet[..n], plain)?)
@@ -345,6 +345,26 @@ fn compare(s: &mut TcpStream, key: &Cipher, transcript: &Id) -> Result<u32> {
         .chain_update(mine)
         .finalize();
     Ok(u32::from_be_bytes(hash[..4].try_into()?) % 1_000_000)
+}
+
+// Keep Noise frames intact. If scheduling or a slow write has built up a
+// backlog, send a bounded burst in one write without waiting for new input.
+fn write_ready(
+    socket: &mut impl Write,
+    key: &Cipher,
+    first: Msg,
+    rx: &Receiver<Msg>,
+    batch: &mut Vec<u8>,
+    plain: &mut Vec<u8>,
+) -> Result<()> {
+    batch.clear();
+    for message in std::iter::once(first).chain(rx.try_iter()).take(16) {
+        plain.clear();
+        serde_json::to_writer(&mut *plain, &message)?;
+        send(batch, key, plain)?;
+    }
+    socket.write_all(batch)?;
+    Ok(())
 }
 
 fn connect(
@@ -415,20 +435,21 @@ fn connect(
         socket: s.try_clone()?,
     }))?;
     thread::spawn(move || {
+        let mut batch = Vec::with_capacity(1536);
+        let mut plain = Vec::with_capacity(128);
         // The UI thread sends heartbeats. A stalled input loop must not look
         // alive just because this writer is still scheduled.
         while let Ok(message) = rx.recv_timeout(Duration::from_millis(950)) {
-            let Ok(bytes) = serde_json::to_vec(&message) else {
-                break;
-            };
-            if send(&mut write, &cipher, &bytes).is_err() {
+            if write_ready(&mut write, &cipher, message, &rx, &mut batch, &mut plain).is_err() {
                 break;
             }
         }
         let _ = write.shutdown(Shutdown::Both);
     });
+    // A single read often contains both the length and the encrypted body.
+    let mut reader = io::BufReader::new(s);
     loop {
-        let n = receive(s, &key, &mut buf)?;
+        let n = receive(&mut reader, &key, &mut buf)?;
         let m: Msg = serde_json::from_slice(&buf[..n])?;
         h.emit(Event::Message(id, serial, m, Instant::now()))?;
     }

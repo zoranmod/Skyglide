@@ -8,11 +8,40 @@ pub const WIDTH: i32 = 80;
 pub const HEIGHT: i32 = 168;
 pub const DURATION: f32 = 0.32;
 
-// Both platforms reuse one surface while pressing. Only a confirmed
-// crossing starts the original time-based outgoing/arriving animation.
+// Integrate only at paint time. The same displacement in one trackpad
+// event or a batch of raw mouse samples produces the same impulse.
+#[derive(Clone, Copy, Default)]
+struct Motion {
+    speed: f32,
+    energy: f32,
+    offset: f32,
+}
+impl Motion {
+    fn depth(self) -> f32 {
+        17. + 8. * self.energy
+    }
+
+    fn step(&mut self, seconds: f32, distance: f32, dy: f32) {
+        if seconds <= 0. {
+            return;
+        }
+        let velocity = (distance / seconds).min(2400.);
+        let previous = self.speed;
+        self.speed += (velocity - previous) * (1. - (-seconds / 0.035).exp());
+        let acceleration = ((self.speed - previous) / seconds / 18000.).clamp(0., 1.);
+        let impact = (self.speed / 1150. + 0.45 * acceleration).min(1.);
+        let decay = if impact > self.energy { 0.023 } else { 0.095 };
+        self.energy += (impact - self.energy) * (1. - (-seconds / decay).exp());
+        self.offset += (dy.clamp(-24., 24.) - self.offset) * (1. - (-seconds / 0.028).exp());
+    }
+}
+
 pub struct Animation {
     pub cue: Cue,
     pressure: Option<f32>,
+    motion: Motion,
+    travel: u64,
+    start: Instant,
     clock: Instant,
 }
 impl Animation {
@@ -26,19 +55,40 @@ impl Animation {
             }
             (cue, Some(0.12))
         };
+        let mut motion = Motion::default();
+        if pressure.is_none() && !cue.arriving {
+            if let Some(a) = current.filter(|a| a.pressure.is_some() && a.cue.side == cue.side) {
+                motion = a.motion;
+                // The release surface is centered on the final contact.
+                motion.offset = (motion.offset + a.cue.point.y.saturating_sub(cue.point.y) as f32)
+                    .clamp(-24., 24.);
+            }
+        }
+        let now = Instant::now();
         Some(Self {
             cue,
             pressure,
-            clock: Instant::now(),
+            motion,
+            travel: engine.wave_sample().0,
+            start: now,
+            clock: now,
         })
     }
     pub fn frame(&mut self, fx: Ripple, buf: &mut [u8], engine: &Engine) -> bool {
-        let Some(strength) = &mut self.pressure else {
-            return fx.draw(buf, self.clock.elapsed().as_secs_f32());
-        };
         let now = Instant::now();
         let dt = now.duration_since(self.clock).as_secs_f32();
+        let elapsed = now.duration_since(self.start).as_secs_f32();
         self.clock = now;
+        let (travel, y) = engine.wave_sample();
+        if self.pressure.is_some() || self.cue.arriving {
+            let delta = travel.wrapping_sub(self.travel) as f32;
+            let dy = y.saturating_sub(self.cue.point.y) as f32;
+            self.motion.step(dt, delta, dy);
+            self.travel = travel;
+        }
+        let Some(strength) = &mut self.pressure else {
+            return fx.release(buf, elapsed, self.motion);
+        };
         let target = engine
             .pressure()
             .filter(|(cue, _)| *cue == self.cue)
@@ -48,7 +98,7 @@ impl Animation {
         if *strength < 0.01 {
             return false;
         }
-        fx.draw_pressure(buf, *strength);
+        fx.press(buf, *strength, self.motion);
         true
     }
 }
@@ -82,7 +132,7 @@ impl Ripple {
 
     /// Premultiplied BGRA into the native buffer. No screen readback, heap
     /// allocation, or full-screen blur. Draw only the band touched by the wave.
-    pub fn draw(self, buf: &mut [u8], seconds: f32) -> bool {
+    fn release(self, buf: &mut [u8], seconds: f32, motion: Motion) -> bool {
         if !(0.0..DURATION).contains(&seconds) {
             return false;
         }
@@ -90,40 +140,62 @@ impl Ripple {
         let travel = ease_out(t);
         let arrival = self.cue.arriving;
         let energy = (1. - t * t) * (1. - t);
-        let radius = 32. + 50. * travel;
+        let radius = 35. + 47. * travel;
         let depth = if arrival {
-            37. * travel
+            (41. + 9. * motion.energy) * travel
         } else {
             let recoil = ((t - 0.2) * 1.25).max(0.);
-            14. * (1. - (5. * t).min(1.).powi(2))
-                + 11. * (recoil * 7.).sin().max(0.) * (1. - recoil).powi(2)
+            // Damped rebound. A fast push compresses the crest farther
+            // and produces a stronger return after the tip breaks free.
+            motion.depth() * (1. - (5. * t).min(1.).powi(2))
+                + (15. + 10. * motion.energy) * (recoil * 9.).sin().max(0.) * (-3.2 * recoil).exp()
         };
         let flare = if arrival {
             1. - travel
         } else {
             (1. - (t - 0.19).abs() * 4.).max(0.)
         };
-        self.band(buf, travel, energy, radius, depth, flare);
+        self.band(buf, travel, energy, radius, depth, flare, motion);
         true
     }
-    fn draw_pressure(self, buf: &mut [u8], strength: f32) {
+    fn press(self, buf: &mut [u8], strength: f32, motion: Motion) {
         let p = strength.clamp(0., 1.);
         // At full pressure this is exactly the first outgoing ripple frame.
-        self.band(buf, 0., p.sqrt(), 20. + 12. * p, 14. * p, 0.24 * p);
+        self.band(
+            buf,
+            0.,
+            p.sqrt(),
+            21. + 14. * p,
+            motion.depth() * p,
+            0.24 * p,
+            motion,
+        );
     }
-    fn band(self, buf: &mut [u8], travel: f32, energy: f32, radius: f32, depth: f32, flare: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn band(
+        self,
+        buf: &mut [u8],
+        travel: f32,
+        energy: f32,
+        radius: f32,
+        depth: f32,
+        flare: f32,
+        motion: Motion,
+    ) {
+        let offset = motion.offset * (1. - travel);
+        let gain = 1.24 + 0.30 * motion.energy;
         let step = WIDTH as f32 / self.w as f32;
         let w = self.w as usize;
         let right = self.cue.side == Side::Right;
         buf.fill(0);
         for (j, row) in buf.chunks_exact_mut(w * 4).enumerate() {
-            let y = (j as f32 + 0.5 - self.h as f32 * 0.5) * step;
+            let y = (j as f32 + 0.5 - self.h as f32 * 0.5) * step - offset;
             let d = y.abs() / radius;
             if d >= 1. {
                 continue;
             }
             let band = (1. - d * d).powi(2);
-            let a = band * energy;
+            let a = band * energy * gain;
             let x0 = 1.1 + depth * band.powi(3);
             let inner = 1.1 + 0.35 * depth * band;
             let spark = (1. - y.abs() / 8.).max(0.).powi(2) * flare;
@@ -132,9 +204,9 @@ impl Ripple {
             for i in 0..w.min(end) {
                 let x = (i as f32 + 0.5) * step;
                 let dist = (x - x0).abs();
-                let core = (1. - dist / 1.6).max(0.);
+                let core = (1. - dist / 1.8).max(0.);
                 let rim = (1. - (x - inner).abs() / 1.35).max(0.) * travel;
-                let halo = (1. - dist / 24.).max(0.).powi(3);
+                let halo = (1. - dist / 28.).max(0.).powi(3);
                 let trail = (1. - x / 47.).max(0.).powi(2) * spark;
                 let alpha = a
                     * (0.68 * core
@@ -163,6 +235,53 @@ mod tests {
     use super::*;
     use crate::engine::Point;
     #[test]
+    fn faster_push_bends_more_and_vertical_motion_settles() {
+        let mut gentle = Motion::default();
+        let mut fast = gentle;
+        for _ in 0..6 {
+            gentle.step(0.016, 1., 0.);
+            fast.step(0.016, 22., -18.);
+        }
+        assert!(fast.energy > gentle.energy && fast.depth() > gentle.depth());
+        assert!((-18. ..-16.).contains(&fast.offset));
+        fast.step(0., 1000., 0.);
+        fast.step(0.016, 1e9, -1000.);
+        assert!(fast.energy <= 1. && fast.offset >= -24.);
+        for _ in 0..60 {
+            fast.step(0.016, 0., 0.);
+        }
+        assert!(fast.energy < 0.001 && fast.offset.abs() < 0.001);
+    }
+
+    #[test]
+    fn impulse_survives_the_transition_from_push_to_rebound() {
+        let fx = Ripple::new(
+            Cue {
+                point: Point::default(),
+                side: Side::Right,
+                arriving: false,
+            },
+            2.,
+        );
+        let mut push = vec![0; (fx.w * fx.h * 4) as usize];
+        let mut release = push.clone();
+        let mut motion = Motion::default();
+        motion.step(0.016, 24., 15.);
+        fx.press(&mut push, 1., motion);
+        assert!(fx.release(&mut release, 0., motion));
+        assert!(push == release);
+        fx.press(&mut push, 1., Motion::default());
+        let glow = |b: &[u8]| {
+            b.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| u64::from(p[3]))
+                .sum::<u64>()
+        };
+        assert!(glow(&release) > glow(&push));
+    }
+
+    #[test]
     fn pressure_grows_into_the_original_departure_without_a_flash() {
         for side in [Side::Left, Side::Right] {
             for scale in [1., 1.25, 1.5, 2.] {
@@ -177,15 +296,15 @@ mod tests {
                 let mut buf = vec![0; (fx.w * fx.h * 4) as usize];
                 let mut energy = 0;
                 for p in [0.2, 0.5, 0.75, 1.] {
-                    fx.draw_pressure(&mut buf, p);
+                    fx.press(&mut buf, p, Motion::default());
                     let alpha: u64 = buf.as_chunks::<4>().0.iter().map(|px| px[3] as u64).sum();
                     assert!(alpha > energy);
                     energy = alpha;
                 }
                 let mut original = buf.clone();
-                assert!(fx.draw(&mut original, 0.));
+                assert!(fx.release(&mut original, 0., Motion::default()));
                 assert!(buf == original);
-                fx.draw_pressure(&mut buf, 0.);
+                fx.press(&mut buf, 0., Motion::default());
                 assert!(buf.iter().all(|&v| v == 0));
             }
         }
@@ -210,8 +329,8 @@ mod tests {
             assert_eq!(r.origin(r.w, r.h), (-2019, 95));
             let mut a = vec![0; (l.w * l.h * 4) as usize];
             let mut b = a.clone();
-            assert!(l.draw(&mut a, 0.07));
-            assert!(r.draw(&mut b, 0.07));
+            assert!(l.release(&mut a, 0.07, Motion::default()));
+            assert!(r.release(&mut b, 0.07, Motion::default()));
             assert!(a.iter().any(|v| *v > 100));
             for (left, right) in a
                 .chunks_exact(l.w as usize * 4)
@@ -228,7 +347,7 @@ mod tests {
                     .iter()
                     .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
             }
-            assert!(!l.draw(&mut a, DURATION));
+            assert!(!l.release(&mut a, DURATION, Motion::default()));
         }
     }
     #[test]
@@ -246,7 +365,11 @@ mod tests {
             let mut buf = vec![0; (fx.w * fx.h * 4) as usize];
             let start = std::time::Instant::now();
             for i in 0..1200 {
-                fx.draw(std::hint::black_box(&mut buf), (i % 20) as f32 * 0.016);
+                fx.release(
+                    std::hint::black_box(&mut buf),
+                    (i % 20) as f32 * 0.016,
+                    Motion::default(),
+                );
                 std::hint::black_box(&buf);
             }
             println!(

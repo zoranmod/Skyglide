@@ -3,7 +3,7 @@
 1. Increase the version in Cargo.toml and Cargo.lock. Use a numeric version such as `0.1.2` and a GitHub tag such as `v0.1.2`. Verify both native jobs for the exact commit.
 2. Prepare `SkyGlide-0.1.2-Windows-x64.exe`, `SkyGlide-0.1.2-Windows-x64.zip`, `SkyGlide-0.1.2-macOS-Universal.zip`, `SkyGlide-0.1.2-Windows-Setup.exe` and `SkyGlide-0.1.2-macOS-Installer.pkg` in one folder. Keep the Mac ZIP produced by ditto intact. Check the build artifacts and their digests before signing.
 3. Under the original Windows signing profile, use Python with the cryptography package to run `python tools/sign_update.py 0.1.2 PATH_TO_FOLDER`. The script creates `SkyGlide-updates.json`. Its Ed25519 signatures bind each exact file name, byte length and SHA-256. The Windows updater downloads the EXE and the Mac updater downloads the universal ZIP.
-4. Attach all five packages and the signed manifest to the GitHub release for that tag. Keep the signing identity private. Check `cargo test --locked public_downloads -- --ignored --nocapture` from the published revision to verify all five live downloads without installing them.
+4. Attach all five packages and the signed manifest to the GitHub release for that tag. Keep the signing identity private. Before publishing, download the five packages and manifest from the draft to `target/desktop-update` and run `cargo test --locked staged_desktop_update -- --ignored --nocapture`. Check `cargo test --locked public_downloads -- --ignored --nocapture` from the published revision to verify all five live downloads without installing them.
 
 The verification key is in `assets/update.pub`. The private signing identity in `.signing/release.ed25519.dpapi` is protected by the Windows user profile. Keep a secure backup of the identity and the profile required to decrypt it. Changing the verification key requires a migration signed by the previous identity or a manual install. Never publish the private file or a device settings file.
 
@@ -18,5 +18,7 @@ Download the four draft files to `target/windows-update` and run `cargo test --l
 ## macOS identity across releases
 
 The hosted macOS job uses ad hoc signing for tests. Prepare public Mac packages with a consistent Developer ID Application identity on a signing machine. Set `SKYGLIDE_SIGN` for `sh mac/bundle.sh --universal` and `SKYGLIDE_INSTALLER_SIGN` to the Developer ID Installer identity for `sh mac/installer.sh`. Complete distribution signing and notarization before creating the update manifest. Keep Apple Development builds local.
+
+The 0.1.6 development preview uses an explicit exception for the ad hoc CI build, as in 0.1.3. Its release notes warn about Gatekeeper and fresh input permissions. Certificate-signed local installations retain their original identity and cannot upgrade using the ad hoc ZIP.
 
 Run `cargo test --locked check_mac_update_bundle -- --ignored` on the signing machine. For a certificate-signed build the test also checks that a disposable ad hoc replacement is rejected. Before swapping bundles, the updater verifies the new app against the installed app's designated requirement. A deliberate change of signing identity requires a manual install and may need fresh approval from the user. Legacy ad hoc copies can migrate through the signed update channel.

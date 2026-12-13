@@ -258,6 +258,10 @@ pub struct Cue {
 
 pub struct Engine {
     pub cue: Option<Cue>,
+    // Visual sampling only. Count relative travel even after the OS clamps
+    // the absolute position. No velocity or animation state on the wire.
+    wave_travel: u64,
+    wave_y: i32,
     pressure: Option<Pressure>,
     push_edges: [bool; 2],
     legacy_dx: i16,
@@ -299,6 +303,8 @@ impl Engine {
         let now = Instant::now();
         Self {
             cue: None,
+            wave_travel: 0,
+            wave_y: 0,
             pressure: None,
             push_edges: [false; 2],
             legacy_dx: 0,
@@ -340,6 +346,13 @@ impl Engine {
     pub fn sending(&self) -> bool {
         self.role == Role::Sender
     }
+    // Only the OS placement of an unmodified hover may be superseded.
+    // A drag, scroll, key, session change or boundary must stay ordered.
+    pub fn pending_hover(&self) -> bool {
+        self.role == Role::Receiver
+            && self.held.is_empty()
+            && matches!(self.out.as_slice(), [Effect::Move(_)])
+    }
     pub fn active(&self) -> bool {
         self.role != Role::Local
     }
@@ -358,6 +371,13 @@ impl Engine {
         self.pressure
             .as_ref()
             .map(|p| (p.cue, p.distance as f32 / PUSH_DISTANCE as f32))
+    }
+    pub fn wave_sample(&self) -> (u64, i32) {
+        (self.wave_travel, self.wave_y)
+    }
+    fn sample_motion(&mut self, dx: i32, y: i32) {
+        self.wave_travel = self.wave_travel.wrapping_add(u64::from(dx.unsigned_abs()));
+        self.wave_y = y;
     }
     pub fn cancel_pressure(&mut self) {
         self.pressure = None;
@@ -531,6 +551,7 @@ impl Engine {
         } else {
             r.x + r.w - 1
         };
+        self.wave_y = point.y;
         self.cue = Some(Cue {
             point,
             side: edge.side,
@@ -708,6 +729,7 @@ impl Engine {
         // A proposed hook location may overshoot the desktop. Always use
         // the same physical edge as the clipped cursor in a raw mouse event.
         let p = self.screens.nearest(p).near(p);
+        self.sample_motion(dx, p.y);
         self.last_motion = Some(now);
         let last = self.last_local.replace(p);
         if !route.auto || drag || now < self.blocked_until {
@@ -998,11 +1020,18 @@ impl Engine {
                     y: self.cursor.y + dy as i32,
                 };
                 let q = self.screens.nearest(p).near(p);
+                self.sample_motion(i32::from(dx), q.y);
                 self.cursor = q;
                 if self.boundary.is_some_and(|(cue, _)| cue.point.x != q.x) {
                     self.boundary = None;
                 }
-                self.out.push(Effect::Move(q));
+                // Process every delta, including reversals at clamped edges.
+                // Replace only a placement still queued in this UI turn.
+                if self.pending_hover() {
+                    self.out[0] = Effect::Move(q);
+                } else {
+                    self.out.push(Effect::Move(q));
+                }
                 if self.held.is_empty() && self.auto {
                     if let Some(edge) = self.screens.edge(q, dx as i32) {
                         if self.push_edges[usize::from(edge.side == Side::Right)]

@@ -17,6 +17,7 @@ use std::ffi::c_void;
 pub enum Kind {
     Panel,
     Ripple,
+    Parking,
 }
 
 /// What happened in a window. Positions are in pixels of its buffer, from the top-left.
@@ -66,6 +67,7 @@ pub struct KeyEv {
 pub struct ViewIvars {
     kind: Kind,
     scale: Cell<f64>,
+    blank: Option<Retained<AnyObject>>,
 }
 
 define_class!(
@@ -76,6 +78,22 @@ define_class!(
     pub struct SkyView;
 
     impl SkyView {
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            unsafe {
+                let _: () = msg_send![super(self), resetCursorRects];
+                if let Some(cursor) = &self.ivars().blank {
+                    let bounds: NSRect = msg_send![self, bounds];
+                    let _: () = msg_send![self, addCursorRect:bounds, cursor:&**cursor];
+                }
+            }
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _e: &NSEvent) {
+            self.set_blank();
+        }
+
         // (the buffer's first row is the top one)
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
@@ -119,6 +137,10 @@ define_class!(
 
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, e: &NSEvent) {
+            if self.ivars().kind == Kind::Parking {
+                self.set_blank();
+                return;
+            }
             let (x, y) = self.at(e);
             self.send(Ev::MouseMove(x, y));
         }
@@ -216,10 +238,31 @@ define_class!(
 );
 
 impl SkyView {
+    fn set_blank(&self) {
+        if let Some(cursor) = &self.ivars().blank {
+            unsafe {
+                // Ignore enter notifications queued before the panel closed.
+                let win: Option<Retained<AnyObject>> = msg_send![self, window];
+                if win.is_some_and(|w| msg_send![&*w, isVisible]) {
+                    let _: () = msg_send![&**cursor, set];
+                }
+            }
+        }
+    }
+
     fn new(mtm: MainThreadMarker, kind: Kind, frame: NSRect, scale: f64) -> Retained<SkyView> {
+        let blank = if kind == Kind::Parking {
+            image(&[0; 16 * 16 * 4], 16, 16, 1.).and_then(|img| unsafe {
+                let cursor: Allocated<AnyObject> = msg_send![class!(NSCursor), alloc];
+                msg_send![cursor, initWithImage:&*img, hotSpot:NSPoint::new(0.,0.)]
+            })
+        } else {
+            None
+        };
         let this = Self::alloc(mtm).set_ivars(ViewIvars {
             kind,
             scale: Cell::new(scale),
+            blank,
         });
         let view: Retained<SkyView> = unsafe { msg_send![super(this), initWithFrame: frame] };
         unsafe {
@@ -303,11 +346,59 @@ pub struct Surface {
 pub const LEVEL_OVERLAY: isize = 1000;
 pub const LEVEL_FLOAT: isize = 102;
 
-/// A window style: clicks on the window leave the app that is in front, and its keyboard, as
-/// they are (NSWindowStyleMaskNonactivatingPanel).
+/// NSWindowStyleMaskNonactivatingPanel keeps the frontmost application active.
 pub const NONACTIVATING: usize = 1 << 7;
 
 impl Surface {
+    // A background app cannot rely on the foreground window's cursor.
+    // Cover only the parked tip, including when it sits on a resize handle.
+    pub fn parking(x: i32, y: i32) -> Option<Self> {
+        let s = Self::new_styled(
+            Kind::Parking,
+            (x - 8) as f64,
+            (y - 4) as f64,
+            9.,
+            9.,
+            1.,
+            LEVEL_FLOAT + 1,
+            true,
+            false,
+            NONACTIVATING,
+        )?;
+        s.view.ivars().blank.as_ref()?;
+        unsafe {
+            // Fully clear pixels pass hit testing through to the app below.
+            let tint: Retained<AnyObject> =
+                msg_send![class!(NSColor), colorWithWhite:0.5f64, alpha:0.02f64];
+            let _: () = msg_send![&*s.win, setBackgroundColor:&*tint];
+        }
+        // AppKit ignores the cursor of an inactive, non-key window.
+        // Make only the nonactivating panel key, never activate SkyGlide.
+        s.show(false);
+        unsafe {
+            let _: () = msg_send![&*s.win, makeKeyWindow];
+        }
+        s.view.set_blank();
+        Some(s)
+    }
+
+    pub fn end_parking(&self) {
+        self.close();
+        unsafe {
+            let current: Retained<AnyObject> = msg_send![class!(NSCursor), currentCursor];
+            if self
+                .view
+                .ivars()
+                .blank
+                .as_ref()
+                .is_some_and(|c| std::ptr::eq(&**c, &*current))
+            {
+                let arrow: Retained<AnyObject> = msg_send![class!(NSCursor), arrowCursor];
+                let _: () = msg_send![&*arrow, set];
+            }
+        }
+    }
+
     /// A window at (x, y), `w` x `h` points, counted from the top-left of the main screen;
     /// its buffer has `scale` pixels to the point.
     pub fn new(
