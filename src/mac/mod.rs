@@ -100,7 +100,7 @@ impl Pulse {
             return None;
         }
         use ui::ripple::Ripple;
-        let fx = Ripple::new(animation.cue, 2.);
+        let fx = Ripple::mac(animation.cue);
         let (x, y) = fx.origin(fx.w / 2, fx.h / 2);
         let surface = Surface::new_styled(
             Kind::Ripple,

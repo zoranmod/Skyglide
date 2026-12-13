@@ -329,6 +329,7 @@ pub struct Engine {
     // the absolute position. No velocity or animation state on the wire.
     wave_travel: [u64; 2],
     wave_point: Point,
+    arrival_live: bool,
     vertical: Option<Vertical>,
     pressure: Option<Pressure>,
     push_edges: [bool; 2],
@@ -373,6 +374,7 @@ impl Engine {
             cue: None,
             wave_travel: [0; 2],
             wave_point: Point::default(),
+            arrival_live: false,
             vertical: None,
             pressure: None,
             push_edges: [false; 2],
@@ -446,6 +448,11 @@ impl Engine {
             self.wave_travel[side.vertical() as usize],
             side.along(self.wave_point),
         )
+    }
+    // Sample the existing position only at paint time. Never start a trail
+    // from a manual switch, a parked pointer or an interrupted handoff.
+    pub fn arrival_point(&self) -> Option<Point> {
+        (self.arrival_live && !self.hidden()).then_some(self.wave_point)
     }
     fn sample_motion(&mut self, delta: Point, point: Point) {
         for (sum, d) in self.wave_travel.iter_mut().zip([delta.x, delta.y]) {
@@ -540,6 +547,7 @@ impl Engine {
         true
     }
     fn end_idle(&mut self, next: Option<Id>) {
+        self.arrival_live = false;
         if let Some(id) = self.departed.or(self.owner_peer) {
             if self.exclusive && next != Some(id) {
                 self.out.push(Effect::Send(id, Msg::Stop(self.epoch)));
@@ -626,6 +634,7 @@ impl Engine {
             point.x = edge.side.border(r)
         }
         self.wave_point = point;
+        self.arrival_live = true;
         self.cue = Some(Cue {
             point,
             side: edge.side,
@@ -633,6 +642,7 @@ impl Engine {
         });
     }
     fn finish(&mut self, now: Instant, edge: Option<Edge>) {
+        self.arrival_live = false;
         self.cancel_pressure();
         self.boundary = None;
         self.pending = None;
@@ -908,6 +918,7 @@ impl Engine {
                 }
                 self.cancel_pressure();
                 self.cue = None;
+                self.arrival_live = false;
                 self.owner_peer = None;
                 self.departed = Some(id);
                 self.blocked_until = now + SETTLE;

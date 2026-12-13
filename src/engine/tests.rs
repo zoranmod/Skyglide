@@ -1175,3 +1175,24 @@ fn no_vertical_exit_across_local_monitors_corners_drag_or_legacy_sender() {
     );
     assert!(matches!(a.out[..], [Effect::Move(_)]));
 }
+#[test]
+fn trail_follows_arrival_and_ends_on_stop_or_physical_takeover() {
+    let (_, manual, _) = pair(true);
+    assert_eq!(manual.arrival_point(), None);
+    for takeover in [false, true] {
+        let (mut a, mut b, t) = (new(), new(), Instant::now());
+        a.local_move(&route(A), Point { x: 1599, y: 400 }, 8, false, t);
+        b.network(&route(B), A, sent(&mut a, B), t, true);
+        a.network(&route(A), B, sent(&mut b, A), t, true);
+        assert_eq!(a.arrival_point(), None);
+        assert_eq!(b.arrival_point(), Some(Point { x: 0, y: 400 }));
+        b.accept(A, Input::Move(35, 14), t);
+        assert_eq!(b.arrival_point(), Some(Point { x: 39, y: 414 }));
+        if takeover {
+            b.local_move(&route(B), Point { x: 44, y: 416 }, 5, false, t)
+        } else {
+            b.stop(t)
+        }
+        assert_eq!(b.arrival_point(), None);
+    }
+}

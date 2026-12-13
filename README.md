@@ -4,7 +4,7 @@
 
 Move your mouse past the edge of one computer and keep working on another. SkyGlide lives in the Windows system tray or macOS menu bar. It runs on your local network, with optional keyboard sharing and no account or cloud relay.
 
-**[Download the 0.1.8 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.8)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
+**[Download the 0.1.9 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.9)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
 
 ### A layout that fits your desk
 
@@ -17,6 +17,14 @@ Arrange up to six **computers** in a row or move one above and one below a centr
 
 *SkyGlide rendered these examples with fictional names. Each tile represents one computer. Its physical monitors keep their existing OS layout.*
 
+### Follow the pointer
+
+When you cross an edge, the blue wave leaves a short trail on the computer you enter. It follows the first 90 logical pixels of movement for up to 180 ms. Each part fades within 180 ms. The effect uses the existing local animation surface, respects reduced motion and adds no network traffic. Clicking a computer for a manual switch keeps the centre of the screen clear.
+
+<p align="center"><img src="docs/images/trail.png" width="75%" alt="A cursor arriving on the Mac with a short blue trail leading back to the shared edge"></p>
+
+*Illustration using the SkyGlide renderer and simulated pointer movement.*
+
 ### Have three or more computers?
 
 I've tested SkyGlide on the two computers I have. I'd love help testing larger setups, especially a third computer above the main one or a computer with two monitors. Please [open an issue](https://github.com/zoranmod/Skyglide/issues/new) with OS versions, display scaling, a layout using A/B/C, the edge you crossed and what happened on the way back. Leave out names, network addresses, pairing codes, keystrokes and settings files.
@@ -25,8 +33,8 @@ I've tested SkyGlide on the two computers I have. I'd love help testing larger s
 
 Quit any running copy before using a standalone installer. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.8** and **Install 0.1.8 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.8/SkyGlide-0.1.8-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
-- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.8/SkyGlide-0.1.8-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
+- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.9** and **Install 0.1.9 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.9/SkyGlide-0.1.9-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.9/SkyGlide-0.1.9-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
 The in-app updater verifies an Ed25519 signature for each platform. The Windows preview has no Authenticode publisher certificate. The public Mac preview is ad hoc signed, the PKG is unsigned and neither is notarized by Apple. macOS may block the package or request fresh input permissions. Keep system protections enabled. If your Mac uses a locally certificate-signed build, keep the same identity when upgrading. Its updater will reject a replacement with an ad hoc signature.
 
@@ -42,7 +50,7 @@ Pair each additional computer directly with the computers whose mouse you want t
 
 Release on a target to save. Press Esc while dragging or drop outside to cancel. In Settings, select a computer and use ← or → for horizontal movement or Shift + ↑ / ↓ to move above or below. The edge wave respects the system's reduced motion setting.
 
-**Update every computer to 0.1.8 for vertical switching.** A vertical handoff to an older receiver can land in the middle of its screen. Use double Esc to return.
+**Update every computer to 0.1.9 to see the trail in both directions. Version 0.1.8 supports vertical switching without the trail.** A vertical handoff to an older receiver can land in the middle of its screen. Use double Esc to return.
 
 ### Switching between a trackpad and a second mouse
 
