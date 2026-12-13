@@ -16,6 +16,7 @@ use std::ffi::c_void;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Panel,
+    Ripple,
 }
 
 /// What happened in a window. Positions are in pixels of its buffer, from the top-left.

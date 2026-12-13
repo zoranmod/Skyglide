@@ -109,7 +109,13 @@ fn public_downloads() {
     let v = latest(&list, "0.0.0").unwrap().unwrap();
     assert_eq!(v, CURRENT);
     assert!(latest(&list, CURRENT).unwrap().is_none());
-    for suffix in ["Windows-x64.exe", "macOS-Universal.zip", "Windows-x64.zip"] {
+    for suffix in [
+        "Windows-x64.exe",
+        "macOS-Universal.zip",
+        "Windows-x64.zip",
+        "Windows-Setup.exe",
+        "macOS-Installer.pkg",
+    ] {
         let name = format!("SkyGlide-{v}-{suffix}");
         let pkg = fetch_package(v.clone(), name.clone()).unwrap();
         println!("Verified {name} ({} bytes)", pkg.bytes.len());

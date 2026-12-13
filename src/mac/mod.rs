@@ -82,11 +82,63 @@ struct Host {
     item: Retained<AnyObject>,
     target: Retained<Target>,
     fly: Option<Fly>,
+    pulse: Option<Pulse>,
     tap: Option<input::Tap>,
     lost: Option<Instant>,
     last_check: Option<Instant>,
     frames: Option<Retained<AnyObject>>,
     tip: String,
+}
+struct Pulse {
+    surface: Surface,
+    fx: ui::ripple::Ripple,
+    start: Instant,
+}
+impl Pulse {
+    fn new(cue: crate::engine::Cue) -> Option<Self> {
+        if reduce_motion() {
+            return None;
+        }
+        use ui::ripple::{Ripple, HEIGHT, WIDTH};
+        let fx = Ripple::new(cue, 2.);
+        let (x, y) = fx.origin(WIDTH, HEIGHT);
+        let surface = Surface::new_styled(
+            Kind::Ripple,
+            x as f64,
+            y as f64,
+            WIDTH as f64,
+            HEIGHT as f64,
+            2.,
+            surface::LEVEL_FLOAT,
+            false,
+            false,
+            surface::NONACTIVATING,
+        )?;
+        unsafe {
+            let _: () = msg_send![&*surface.win,setIgnoresMouseEvents:true];
+        }
+        surface.show(false);
+        Some(Self {
+            surface,
+            fx,
+            start: Instant::now(),
+        })
+    }
+    fn frame(&mut self) -> bool {
+        if !self
+            .fx
+            .draw(&mut self.surface.buf, self.start.elapsed().as_secs_f32())
+        {
+            return false;
+        }
+        self.surface.invalidate(None);
+        true
+    }
+}
+impl Drop for Pulse {
+    fn drop(&mut self) {
+        self.surface.close()
+    }
 }
 struct Fly {
     surface: Surface,
@@ -182,6 +234,10 @@ impl Host {
             self.tap = None;
             self.last_check = None
         }
+        if let Some(cue) = self.app.engine.cue.take() {
+            self.pulse = Pulse::new(cue);
+            self.paint();
+        }
         if self.app.dirty {
             self.badge();
             if let Some(f) = &mut self.fly {
@@ -192,7 +248,10 @@ impl Host {
         }
     }
     fn paint(&mut self) {
-        let mut animating = false;
+        let mut animating = self.pulse.as_mut().is_some_and(Pulse::frame);
+        if !animating {
+            self.pulse = None;
+        }
         if let Some(f) = &mut self.fly {
             let (w, h) = f.panel.size();
             if (w, h) != (f.surface.w, f.surface.h) {
@@ -204,7 +263,7 @@ impl Host {
             // Solid theme fill. SkyGlide has no screen-recording permission.
             f.panel.paint(&mut f.surface.buf, None);
             f.surface.invalidate(None);
-            animating = f.panel.animating();
+            animating |= f.panel.animating();
         }
         if animating && self.frames.is_none() {
             self.frames = Some(schedule(&self.target, 1. / 60., sel!(frame:)))
@@ -312,8 +371,14 @@ impl Host {
         }
     }
 }
-fn dispatch(_: Kind, e: Ev) {
+fn dispatch(kind: Kind, e: Ev) {
     with_host(|h| {
+        if kind == Kind::Ripple {
+            if let (Some(pulse), Ev::Draw(rect)) = (&h.pulse, e) {
+                pulse.surface.blit(rect)
+            }
+            return;
+        }
         let Some(f) = h.fly.as_mut() else { return };
         match e {
             Ev::Draw(r) => f.surface.blit(r),
@@ -426,6 +491,7 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             item,
             target,
             fly: None,
+            pulse: None,
             tap: None,
             lost: None,
             last_check: None,

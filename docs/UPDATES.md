@@ -1,9 +1,9 @@
 # Publishing a signed update
 
 1. Increase the version in Cargo.toml and Cargo.lock. Use a numeric version such as `0.1.2` and a GitHub tag such as `v0.1.2`. Verify both native jobs for the exact commit.
-2. Prepare `SkyGlide-0.1.2-Windows-x64.exe`, `SkyGlide-0.1.2-Windows-x64.zip` and `SkyGlide-0.1.2-macOS-Universal.zip` in one folder. Keep the Mac ZIP produced by ditto intact. Check the build artifacts and their digests before signing.
+2. Prepare `SkyGlide-0.1.2-Windows-x64.exe`, `SkyGlide-0.1.2-Windows-x64.zip`, `SkyGlide-0.1.2-macOS-Universal.zip`, `SkyGlide-0.1.2-Windows-Setup.exe` and `SkyGlide-0.1.2-macOS-Installer.pkg` in one folder. Keep the Mac ZIP produced by ditto intact. Check the build artifacts and their digests before signing.
 3. Under the original Windows signing profile, use Python with the cryptography package to run `python tools/sign_update.py 0.1.2 PATH_TO_FOLDER`. The script creates `SkyGlide-updates.json`. Its Ed25519 signatures bind each exact file name, byte length and SHA-256. The Windows updater downloads the EXE and the Mac updater downloads the universal ZIP.
-4. Attach all four files to the GitHub release for that tag. Keep the signing identity private. Check `cargo test --locked public_downloads -- --ignored --nocapture` from the published revision to verify both live downloads without installing them.
+4. Attach all five packages and the signed manifest to the GitHub release for that tag. Keep the signing identity private. Check `cargo test --locked public_downloads -- --ignored --nocapture` from the published revision to verify all five live downloads without installing them.
 
 The verification key is in `assets/update.pub`. The private signing identity in `.signing/release.ed25519.dpapi` is protected by the Windows user profile. Keep a secure backup of the identity and the profile required to decrypt it. Changing the verification key requires a migration signed by the previous identity or a manual install. Never publish the private file or a device settings file.
 

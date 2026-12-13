@@ -2,9 +2,13 @@
 
 Use two unlocked computers with local input available. Leave applications containing sensitive information closed during the test. Never put typed text, the pairing code or personal device identifiers in reports.
 
+- [ ] Install on a fresh Windows user and on macOS 13 or later. Check the Start menu shortcut and Applications copy. Reinstall with existing pairings and confirm names and device order remain.
+- [ ] Check Start at login is off by default. Turn it on, sign out and back in. Verify one menu bar or tray icon and no popup. Turn it off and confirm it stays off after the next sign-in. On Mac, also check the approval flow in Login Items.
 - [ ] Pair a Windows PC and a Mac. Verify that cancelling at either end leaves no new access. Reopen pairing and confirm the same six digits on both.
 - [ ] Allow the necessary Mac input permissions. Check that no screen recording permission is requested. Reopen the app if macOS asks.
 - [ ] Arrange the row on each device. Close both panels. Cross both ways from the PC, then use the Mac as the physical source.
+- [ ] Drag across two slots, cancel with Esc, release outside the row, then save by dropping inside it. Reopen settings and check the order. Check that names and icons follow each computer. Test a long name and an offline computer.
+- [ ] Cross in both directions. Verify that the edge effect appears at the handoff height, does not take focus and stops with reduced motion enabled. Check that no effect remains after a disconnect.
 - [ ] Repeat between two Windows PCs. Try a third paired computer with the middle one online and offline.
 - [ ] Test the outside left and right edges at different heights. Test internal monitor seams, negative coordinates, corners, 125% and 150% scaling and Retina. Try dragging a window to an edge.
 - [ ] Verify manual switching with Auto switch off. Test left, right and middle click, double click, scrolling and dragging within one destination.

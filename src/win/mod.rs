@@ -34,6 +34,7 @@ const OPEN: u32 = WM_APP + 14;
 const LOST: u32 = WM_APP + 15;
 const TICK: usize = 1;
 const FRAME: usize = 2;
+const RIPPLE: usize = 3;
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 static POSTED: AtomicBool = AtomicBool::new(false);
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
@@ -75,11 +76,87 @@ struct Host {
     app: App,
     hooks: Option<input::Hooks>,
     fly: Option<Fly>,
+    pulse: Option<Pulse>,
     lost: Option<Instant>,
     restart: u32,
     tip: String,
     tray_retry: Option<Instant>,
     watch: bool,
+}
+struct Pulse {
+    hwnd: HWND,
+    layer: Layer,
+    fx: ui::ripple::Ripple,
+    start: Instant,
+}
+impl Pulse {
+    unsafe fn new(cue: crate::engine::Cue) -> Option<Self> {
+        let mut enabled: i32 = 1;
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&mut enabled as *mut i32).cast(),
+            0,
+        );
+        if enabled == 0 {
+            return None;
+        }
+        let monitor = MonitorFromPoint(
+            POINT {
+                x: cue.point.x,
+                y: cue.point.y,
+            },
+            MONITOR_DEFAULTTONEAREST,
+        );
+        let (mut dx, mut dy) = (96, 96);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        let fx = ui::ripple::Ripple::new(cue, (dx as f32 / 96.).clamp(0.75, 4.));
+        let layer = Layer::new(fx.w, fx.h)?;
+        let hwnd = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+            wide("STATIC").as_ptr(),
+            std::ptr::null(),
+            WS_POPUP,
+            0,
+            0,
+            fx.w,
+            fx.h,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null_mut()),
+            null_mut(),
+        );
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pulse = Self {
+            hwnd,
+            layer,
+            fx,
+            start: Instant::now(),
+        };
+        pulse.frame();
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        Some(pulse)
+    }
+    fn frame(&mut self) -> bool {
+        if !self
+            .fx
+            .draw(self.layer.bytes(), self.start.elapsed().as_secs_f32())
+        {
+            return false;
+        }
+        let (x, y) = self.fx.origin(self.fx.w, self.fx.h);
+        self.layer.present(self.hwnd, x, y, 255);
+        true
+    }
+}
+impl Drop for Pulse {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.hwnd);
+        }
+    }
 }
 struct Fly {
     panel: Panel,
@@ -257,6 +334,12 @@ impl Host {
         }
     }
     unsafe fn refresh(&mut self) {
+        if let Some(cue) = self.app.engine.cue.take() {
+            self.pulse = Pulse::new(cue);
+            if self.pulse.is_some() && SetTimer(self.hwnd, RIPPLE, 15, None) == 0 {
+                self.pulse = None;
+            }
+        }
         if self.app.needs_input() != self.watch {
             self.watch = self.app.needs_input();
             self.hooks = if self.watch {
@@ -335,6 +418,12 @@ impl Host {
             WM_TIMER if w == TICK => {
                 self.app.tick();
                 self.refresh()
+            }
+            WM_TIMER if w == RIPPLE => {
+                if !self.pulse.as_mut().is_some_and(Pulse::frame) {
+                    self.pulse = None;
+                    KillTimer(self.hwnd, RIPPLE);
+                }
             }
             WM_TIMER if w == FRAME => {
                 if let Some(f) = &mut self.fly {
@@ -415,6 +504,9 @@ impl Host {
                     if f.panel.cancel_drag() {
                         f.render(self.hwnd)
                     }
+                }
+                if m == WM_CANCELMODE && GetCapture() == self.hwnd {
+                    ReleaseCapture();
                 }
             }
             WM_CHAR if self.app.editing_name() => {
@@ -560,6 +652,7 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             app,
             hwnd,
             fly: None,
+            pulse: None,
             hooks: None,
             lost: None,
             restart: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),

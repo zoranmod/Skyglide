@@ -164,6 +164,100 @@ fn stale_and_foreign_messages_are_ignored() {
     assert_eq!(b.out, [Effect::Send(C, Msg::Stop(8))]);
 }
 #[test]
+fn both_edges_animate_only_after_successful_handoff() {
+    for (source, dest, side, dir, x, entry) in [
+        (A, B, Side::Right, 4, 1599, 0),
+        (B, A, Side::Left, -4, 0, 1599),
+    ] {
+        for available in [false, true] {
+            let (mut a, mut b) = (new(), new());
+            let t = Instant::now();
+            let point = Point { x, y: 340 };
+            a.local_move(&route(source), point, dir, false, t);
+            assert!(a.cue.is_none());
+            let Effect::Send(_, enter) = a.out.pop().unwrap() else {
+                panic!()
+            };
+            b.network(&route(dest), source, enter, t, available);
+            let Effect::Send(_, reply) = b.out.pop().unwrap() else {
+                panic!()
+            };
+            a.network(&route(source), dest, reply, t, true);
+            if !available {
+                assert!(a.cue.is_none() && b.cue.is_none() && !a.active() && !b.active());
+                continue;
+            }
+            assert_eq!(
+                a.cue.take(),
+                Some(Cue {
+                    point,
+                    side,
+                    arriving: false
+                })
+            );
+            assert_eq!(
+                b.cue.take(),
+                Some(Cue {
+                    point: Point { x: entry, y: 340 },
+                    side: side.other(),
+                    arriving: true
+                })
+            );
+            assert!(a.forward(Input::Move(-2 * dir as i16, 0)));
+            let Effect::Send(_, movement) = a.out.pop().unwrap() else {
+                panic!()
+            };
+            b.network(&route(dest), source, movement, t, true);
+            let Effect::Send(_, boundary) = b.out.pop().unwrap() else {
+                panic!()
+            };
+            assert!(b.cue.is_none());
+            a.network(&route(source), dest, boundary, t, true);
+            let stop = a
+                .out
+                .iter()
+                .find_map(|out| match out {
+                    Effect::Send(_, m @ Msg::Stop(_)) => Some(*m),
+                    _ => None,
+                })
+                .unwrap();
+            b.network(&route(dest), source, stop, t, true);
+            assert_eq!(
+                a.cue.take(),
+                Some(Cue {
+                    point,
+                    side,
+                    arriving: true
+                })
+            );
+            assert_eq!(
+                b.cue.take(),
+                Some(Cue {
+                    point: Point { x: entry, y: 340 },
+                    side: side.other(),
+                    arriving: false
+                })
+            );
+            assert!(!a.active() && !b.active());
+        }
+    }
+}
+#[test]
+fn no_false_edge_on_manual_control_or_expired_boundary() {
+    let (mut a, mut b, t) = pair(false);
+    assert!(a.cue.is_none() && b.cue.is_none());
+    b.network(&route(B), A, Msg::Input(1, Input::Move(900, 0)), t, true);
+    a.stop(t);
+    b.network(
+        &route(B),
+        A,
+        Msg::Stop(1),
+        t + Duration::from_millis(250),
+        true,
+    );
+    assert!(a.cue.is_none() && b.cue.is_none());
+}
+#[test]
 fn returns_or_traverses_a_third_screen() {
     for (dx, destination) in [(-840, None), (900, Some(C))] {
         let (mut a, mut b, t) = pair(false);
@@ -175,6 +269,10 @@ fn returns_or_traverses_a_third_screen() {
         assert_eq!(a.peer, destination);
         if destination.is_none() {
             assert_eq!(a.out.last(), Some(&Effect::Warp(Point { x: 1595, y: 450 })))
+        } else {
+            assert!(a.cue.is_none());
+            a.network(&route(A), C, Msg::Ready(2), t, true);
+            assert!(a.sending() && a.cue.is_none());
         }
     }
 }

@@ -77,6 +77,28 @@ fn no_input_session_after_one_side_declines() {
     assert!(matches!(next(&rb), Event::Down(..)));
 }
 #[test]
+fn platform_follows_the_paired_computer_even_with_misleading_names() {
+    let mut pc = Settings::new("MacBook").unwrap();
+    let mut mac = Settings::new("Desktop").unwrap();
+    pc.row[0].mac = false;
+    mac.row[0].mac = true;
+    trust(&mut pc, &mut mac);
+    assert!(pc.row[1].mac);
+    assert!(!mac.row[1].mac);
+    pc.row[1].rename("My Windows display");
+    mac.row[1].rename("My Mac");
+    let (ra, rb) = session(&pc, &mac, false);
+    let Event::Online(a) = next(&ra) else {
+        panic!()
+    };
+    let Event::Online(b) = next(&rb) else {
+        panic!()
+    };
+    assert!(a.peer.mac && !b.peer.mac);
+    assert_eq!(pc.row[1].label(), "My Windows display");
+    assert_eq!(mac.row[1].label(), "My Mac");
+}
+#[test]
 fn reconnect_shares_our_name_but_never_a_local_nickname_for_the_other_device() {
     let mut a = Settings::new("PC").unwrap();
     let mut b = Settings::new("Mac").unwrap();

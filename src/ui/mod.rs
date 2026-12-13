@@ -1,5 +1,6 @@
 pub mod anim;
 pub mod icons;
+pub mod ripple;
 mod screens;
 use crate::{
     app::{Action, App, InputStatus, Page},

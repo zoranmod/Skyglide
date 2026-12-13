@@ -68,6 +68,7 @@ fn hidden_window_panel() {
             tray_retry: None,
             app,
             fly,
+            pulse: None,
             hooks: None,
             lost: None,
             restart: 0,
@@ -109,6 +110,27 @@ fn hidden_window_panel() {
             Some("Moj PC")
         );
         assert_eq!(with_host(|h| h.app.page), Some(Page::Settings));
+        with_host(|h| {
+            h.app.cfg.row.push(crate::config::Peer {
+                id: [3; 32],
+                mac: true,
+                name: "MacBook".into(),
+                alias: None,
+            });
+            h.app.dirty = true;
+            h.refresh();
+        });
+        let drag = |end: u32| {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, 1, (158 << 16) | 140);
+            SendMessageW(hwnd, WM_MOUSEMOVE, 1, (158 << 16) | 292);
+            SendMessageW(hwnd, end, 0, (158 << 16) | 292);
+        };
+        drag(WM_CANCELMODE);
+        assert_eq!(with_host(|h| h.app.cfg.row[1].mac), Some(true));
+        drag(WM_LBUTTONUP);
+        assert_eq!(with_host(|h| h.app.cfg.row[0].mac), Some(true));
+        SendMessageW(hwnd, WM_KEYDOWN, VK_LEFT as usize, 0);
+        assert_eq!(with_host(|h| h.app.cfg.row[1].mac), Some(true));
         assert_eq!(IsWindowVisible(hwnd), 0);
         HOST.with(|v| v.borrow_mut().take());
         DestroyWindow(hwnd);

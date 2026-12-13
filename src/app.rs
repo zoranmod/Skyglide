@@ -587,6 +587,9 @@ impl App {
             }
         }
         self.engine.out = queue;
+        if failed {
+            self.engine.cue = None;
+        }
         if failed && self.engine.active() {
             self.engine.stop(Instant::now());
             self.warning = Some("Control returned to this computer.");

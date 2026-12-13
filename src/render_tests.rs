@@ -115,6 +115,45 @@ fn permission_rows_track_each_change_and_never_cover_network_errors() {
     }
 }
 #[test]
+fn arrangement_survives_reopen_with_six_devices_and_long_names() {
+    let mut a = example();
+    a.show();
+    a.click(Action::Settings, Point::default());
+    for i in 1..crate::config::MAX {
+        a.cfg.row.push(Peer {
+            id: [i as u8; 32],
+            mac: i % 2 == 1,
+            name: "ČćžšđABCDEFGHIJKLMNO012345678910".into(),
+            alias: Some("Mac u radnoj sobi".into()),
+        });
+    }
+    let me = a.cfg.me;
+    for s in [0.75, 1., 1.25, 1.5, 2.] {
+        let mut p = Panel::new(&a, s);
+        for (i, item) in a.cfg.row.iter().enumerate() {
+            let x = ((36. + 18. + (i as f32 + 0.5) * 628. / 6.) * s) as i32;
+            assert_eq!(p.hit(x, (160. * s) as i32), Some(Action::Pick(item.id)));
+        }
+        let (w, h) = p.size();
+        p.paint(&mut vec![0; (w * h * 4) as usize], None);
+        p.down((105. * s) as i32, (160. * s) as i32);
+        p.motion((630. * s) as i32, (160. * s) as i32);
+        a.network_failed = true;
+        p.sync(&a);
+        assert_eq!(p.up((630. * s) as i32, (160. * s) as i32), None);
+        a.network_failed = false;
+    }
+    a.click(Action::Place(me, 6), Point::default());
+    assert_eq!(a.cfg.row.first().unwrap().id, me);
+    a.click(Action::Place(me, 5), Point::default());
+    a.close();
+    let cfg: Settings = serde_json::from_slice(&serde_json::to_vec(&a.cfg).unwrap()).unwrap();
+    assert_eq!(cfg.row.last().unwrap().id, me);
+    assert_eq!(cfg.row[0].label(), "Mac u radnoj sobi");
+    assert!(cfg.row[0].mac && !cfg.row[1].mac);
+    assert_eq!(cfg.local().mac, cfg!(target_os = "macos"));
+}
+#[test]
 fn drag_reorders_only_on_release_and_can_be_cancelled() {
     for scale in [1., 1.25, 1.5, 2.] {
         let mut a = example();

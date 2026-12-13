@@ -2,23 +2,38 @@
 
 Share a mouse between Windows PCs and Macs on a private local network. Turn **Keyboard follows mouse** on when you want to type on the other computer too.
 
-**0.1.1 · development preview.** [Download the Windows and Mac builds](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.1). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
+**0.1.2 · development preview.** [All downloads](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.2). The Windows and macOS applications share a Rust core. This build is for testing on computers you own. Physical cross-platform input, sleep, mixed display scaling and reconnects still need hardware testing.
+
+## Install
+
+Quit any running copy on the computer you are upgrading. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
+
+- **Windows x64** — [Download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.2/SkyGlide-0.1.2-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.2/SkyGlide-0.1.2-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
+
+The preview has no Windows publisher certificate or Apple notarization. The Mac app is ad hoc signed and the PKG is unsigned. Your operating system may block opening it. Check the source before running software. Keep system protections enabled.
 
 ## Set up
 
 1. Run SkyGlide on two computers on the same trusted network. Left-click the tray or menu bar icon.
 2. Select **Pair a computer** on both. Make sure both names and all six digits match before choosing **Codes match** on each computer. Cancel if anything looks unfamiliar. Pairing gives each computer permission to control the other.
-3. In **Settings**, use the arrows to place computers from left to right, in the same order on both. Click **Done**, then close both panels. Open panels pause incoming control.
+3. In **Settings**, drag the numbered screens left or right to match your desk on each computer. The local screen says **This PC** or **This Mac**. SkyGlide recognizes the operating system independently of the name. Click **Done**, then close both panels. Open panels pause incoming control.
 4. Move to an outside left or right edge, or click a connected computer in the panel. The mouse and keyboard symbols show where input goes. **Keyboard follows mouse** starts off.
 5. **Press Esc twice within 400 ms** to return control. With automatic switching off, use the list to switch and double Esc to come back.
 
 Pair each additional computer directly with the computers whose mouse you want to use. Each source keeps its own layout, with up to six computers in a row including itself. Its own monitors keep their operating system layout. SkyGlide skips offline computers and ignores screen corners and active drags.
 
-To remove a computer, click **Settings**, then the × next to its name and **Remove**. Removing it on either side prevents reconnecting. Clear the old entry on the other side too before pairing again.
+Drop inside the row to save the order. Press Esc during a drag or drop outside the row to cancel it. You can also select a screen and use the left and right keys. A brief blue ripple accompanies automatic crossings. It follows input and respects the system's reduced motion setting.
+
+To remove a computer, open **Settings**, select its screen, then the × next to the rename control and **Remove**. Removing it on either side prevents reconnecting. Clear the old entry on the other side too before pairing again.
+
+## Start at login
+
+Open **Settings → Start at login** to start SkyGlide in the tray or menu bar when you sign in. This is off by default. On Windows, the preference points to the running executable. If you move your portable copy, switch it off before moving and back on from the new folder. On macOS, open the Applications copy and approve it in **System Settings → General → Login Items** if required. The operating system stores this preference separately from paired devices.
 
 ## Rename a computer
 
-In **Settings**, click a name or the pencil next to it. Type a name and press Enter or **Save**. Use **Reset** to restore the original name. Esc cancels.
+In **Settings**, select a screen and choose **Rename**. Type a name and press Enter or **Save**. Use **Reset** to restore the original name. Esc cancels.
 
 Your own SkyGlide name is shared with paired computers on reconnect. Saving a new name briefly reconnects them. Names you give other computers stay local and take priority over names they share. System hostnames and pairing keys stay unchanged. Use 0.1.1 or newer on both sides for name updates.
 
@@ -33,7 +48,7 @@ Your display names, preferences, device keys and pairings live in a single per-u
 
 ## Platform notes
 
-- **Windows** — Run the portable executable as a normal user. Opening it again brings back the panel. If the icon is hidden, open the arrow by the clock and drag SkyGlide onto the taskbar. If Windows asks, allow your private network only. Elevated windows and the secure desktop are outside the scope of this preview.
+- **Windows** — Run SkyGlide as a normal user. Opening it again brings back the panel. If the icon is hidden, open the arrow by the clock and drag SkyGlide onto the taskbar. If Windows asks, allow your private network only. Elevated windows and the secure desktop are outside the scope of this preview.
 - **macOS** — Put SkyGlide.app in Applications. Allow Local Network and Accessibility, plus Input Monitoring if requested. Click the permission row to open the relevant pane under System Settings → Privacy & Security. If the app is missing, add it using **+**. Quit and reopen SkyGlide if requested. The Mac uses an opaque background. Screen Recording is never requested. The test bundle uses an ad hoc signature by default and is not notarized.
 - **Keys** — The destination layout determines the characters. Windows Ctrl corresponds to Mac Command. Media keys and trackpad gestures are outside the current scope.
 - **Network** — The two machines must be able to discover each other over local IPv4. SkyGlide uses UDP and TCP port 47919. Guest Wi-Fi, client isolation and firewalls can prevent pairing. No cloud service or Skyshot installation is required.
@@ -53,7 +68,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-The Windows binary is `target/release/skyglide.exe`. For the Mac app and ZIP, run `sh mac/bundle.sh` on a Mac. For a universal package install both Apple Darwin targets with rustup and add `--universal`.
+The Windows binary is `target/release/skyglide.exe`. For Windows Setup, install Inno Setup 6 and run `windows\build-installer.ps1` after the release build. For the Mac app and ZIP, run `sh mac/bundle.sh` on a Mac. For a universal package install both Apple Darwin targets with rustup and add `--universal`. Run `sh mac/installer.sh` after the universal build to make the PKG.
 
 The optional `cargo test preview -- --ignored` renders sample panels under `target/previews`. The test fixtures use fictional computers. See [hardware checks](docs/TESTING.md).
 

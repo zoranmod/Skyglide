@@ -190,7 +190,18 @@ impl Route {
 const DOUBLE: Duration = Duration::from_millis(400);
 const TIMEOUT: Duration = Duration::from_millis(1000);
 
+/// A one-shot visual hint. Never waits for a frame or sends additional network traffic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cue {
+    pub point: Point,
+    pub side: Side,
+    pub arriving: bool,
+}
+
 pub struct Engine {
+    pub cue: Option<Cue>,
+    leaving: Option<Side>,
+    boundary: Option<(Cue, Instant)>,
     pub role: Role,
     pub peer: Option<Id>,
     pub screens: Screens,
@@ -213,6 +224,9 @@ impl Engine {
     pub fn new(screens: Screens) -> Self {
         let now = Instant::now();
         Self {
+            cue: None,
+            leaving: None,
+            boundary: None,
             screens,
             role: Role::Local,
             peer: None,
@@ -244,12 +258,29 @@ impl Engine {
         self.role != Role::Local
     }
     pub fn stop(&mut self, now: Instant) {
+        self.cue = None;
         if self.active() {
             self.send(Msg::Stop(self.epoch));
             self.finish(now, None);
         }
     }
+    fn arrival(&mut self, edge: Edge) {
+        let r = self.screens.exterior(edge.side);
+        let mut point = self.screens.arrive(Some(edge));
+        point.x = if edge.side == Side::Left {
+            r.x
+        } else {
+            r.x + r.w - 1
+        };
+        self.cue = Some(Cue {
+            point,
+            side: edge.side,
+            arriving: true,
+        });
+    }
     fn finish(&mut self, now: Instant, edge: Option<Edge>) {
+        self.boundary = None;
+        self.leaving = None;
         if self.role == Role::Receiver {
             for key in std::mem::take(&mut self.held) {
                 self.out.push(Effect::Press(key, false));
@@ -359,7 +390,8 @@ impl Engine {
         };
         if let Some(edge) = self.screens.edge(p, dx) {
             if let Some(next) = route.adjacent(route.me, edge.side) {
-                self.start(route, next, Some(edge.across()), p, now)
+                self.start(route, next, Some(edge.across()), p, now);
+                self.leaving = Some(edge.side);
             }
         }
     }
@@ -404,6 +436,9 @@ impl Engine {
             self.cursor = self.screens.arrive(edge);
             self.out.push(Effect::Warp(self.cursor));
             self.send(Msg::Ready(epoch));
+            if let Some(edge) = edge {
+                self.arrival(edge)
+            }
             return;
         }
         if self.peer != Some(id) {
@@ -416,8 +451,22 @@ impl Engine {
                 self.last = now;
                 self.out
                     .push(Effect::Park(self.screens.nearest(self.home).center()));
+                if let Some(side) = self.leaving.take() {
+                    self.cue = Some(Cue {
+                        point: self.home,
+                        side,
+                        arriving: false,
+                    });
+                }
             }
-            Msg::Stop(e) if e == self.epoch => self.finish(now, None),
+            Msg::Stop(e) if e == self.epoch => {
+                if let Some((cue, t)) = self.boundary.take() {
+                    if now.saturating_duration_since(t) < Duration::from_millis(200) {
+                        self.cue = Some(cue)
+                    }
+                }
+                self.finish(now, None)
+            }
             Msg::Boundary(e, edge)
                 if self.sending() && e == self.epoch && self.auto && self.held.is_empty() =>
             {
@@ -427,16 +476,18 @@ impl Engine {
                     self.finish(now, Some(edge.across()));
                     if next != r.me {
                         self.start(r, next, Some(edge.across()), home, now)
+                    } else {
+                        self.arrival(edge.across())
                     }
                 }
             }
             Msg::Input(e, input) if self.role == Role::Receiver && e == self.epoch => {
-                self.accept(input)
+                self.accept(input, now)
             }
             _ => {}
         }
     }
-    fn accept(&mut self, input: Input) {
+    fn accept(&mut self, input: Input, now: Instant) {
         match input {
             Input::Move(dx, dy) => {
                 let p = Point {
@@ -445,9 +496,18 @@ impl Engine {
                 };
                 let q = self.screens.nearest(p).near(p);
                 self.cursor = q;
+                self.boundary = None;
                 self.out.push(Effect::Warp(q));
                 if self.held.is_empty() && self.auto {
                     if let Some(edge) = self.screens.edge(q, dx as i32) {
+                        self.boundary = Some((
+                            Cue {
+                                point: q,
+                                side: edge.side,
+                                arriving: false,
+                            },
+                            now,
+                        ));
                         self.send(Msg::Boundary(self.epoch, edge))
                     }
                 }
