@@ -279,3 +279,70 @@ fn check_mac_update_bundle() {
     }
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "Needs a local-enabled target/SkyGlide.app and a prepared test home"]
+fn local_mac_preview() {
+    let home = PathBuf::from(std::env::var_os("SKYGLIDE_PREPARE_HOME").unwrap());
+    let repo = Path::new("target/desktop-update");
+    let mut signed: HashMap<String, Signed> =
+        serde_json::from_slice(&fs::read(repo.join(MANIFEST)).unwrap()).unwrap();
+    let name = file(CURRENT);
+    let mut pkg = Package {
+        signed: signed.remove(&name).unwrap(),
+        bytes: fs::read(repo.join(&name)).unwrap(),
+        version: CURRENT.into(),
+    };
+    pkg.signed.verify(&name, KEY).unwrap();
+    assert!(pkg.signed.matches(&pkg.bytes));
+    let dir = PathBuf::from(format!("target/local-preview-test-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let copy = |from: &Path, to: &Path| {
+        assert!(Command::new("/usr/bin/ditto")
+            .arg(from)
+            .arg(to)
+            .status()
+            .unwrap()
+            .success());
+    };
+    let installed = dir.join("Installed.app");
+    copy(Path::new("target/SkyGlide.app"), &installed);
+    let public = stage(&dir, &pkg).unwrap();
+    let select =
+        |pkg: &Package, root: &Path| mac_candidate(&installed, public.clone(), pkg, Some(root));
+    assert_eq!(select(&pkg, &dir), Err("Local update not prepared"));
+    let cache = Path::new("Library/Application Support/SkyGlideUpdates");
+    let source = cache.join(&pkg.signed.sha256).join("SkyGlide.update");
+    let wrong_hash = "a".repeat(64);
+    let wrong = dir.join(cache).join(&wrong_hash).join("SkyGlide.update");
+    copy(&home.join(&source), &wrong);
+    let original = std::mem::replace(&mut pkg.signed.sha256, wrong_hash);
+    assert_eq!(select(&pkg, &dir), Err(INVALID));
+    pkg.signed.sha256 = original;
+    copy(&home.join(&source), &dir.join(&source));
+    fs::write(
+        dir.join(&source).join("Contents/Resources/LICENSE"),
+        b"changed",
+    )
+    .unwrap();
+    assert_eq!(select(&pkg, &dir), Err(INVALID));
+    pkg.version = "0.0.0".into();
+    assert_eq!(select(&pkg, &home), Err(INVALID));
+    pkg.version = CURRENT.into();
+    let new = select(&pkg, &home).unwrap();
+    assert_ne!(new, public);
+    let backup = dir.join("Previous.app");
+    replace(&installed, &new, &backup, |path| {
+        assert!(preserves_identity(&backup, path)?);
+        assert!(plist_matches(
+            path,
+            "SkyGlideSourceSHA256",
+            &pkg.signed.sha256
+        )?);
+        Ok(())
+    })
+    .unwrap();
+    assert!(preserves_identity(&installed, &backup).unwrap());
+    fs::remove_dir_all(dir).unwrap();
+}

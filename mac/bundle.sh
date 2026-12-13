@@ -53,6 +53,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSHumanReadableCopyright</key><string>GPL-3.0-or-later</string>
 </dict></plist>
 PLIST
+if [ "${SKYGLIDE_LOCAL_UPDATES:-0}" = 1 ]; then
+    test "$SKYGLIDE_SIGN" != "-" || { echo "Local updates need a signing identity" >&2; exit 1; }
+    plutil -insert SkyGlideLocalUpdates -bool YES "$app/Contents/Info.plist"
+fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign "$SKYGLIDE_SIGN" "$app"
 codesign --verify --strict "$app"

@@ -363,20 +363,31 @@ fn stage(dir: &Path, p: &Package) -> io::Result<PathBuf> {
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    check_bundle(&bundle, &p.version)?;
+    Ok(bundle)
+}
+
+#[cfg(target_os = "macos")]
+fn plist_matches(bundle: &Path, key: &str, value: &str) -> io::Result<bool> {
+    let out = Command::new("/usr/bin/plutil")
+        .args(["-extract", key, "raw", "-o", "-"])
+        .arg(bundle.join("Contents/Info.plist"))
+        .output()?;
+    Ok(out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == value)
+}
+
+#[cfg(target_os = "macos")]
+fn check_bundle(bundle: &Path, version: &str) -> io::Result<()> {
     for (k, v) in [
         ("CFBundleIdentifier", "com.zoranmod.skyglide"),
-        ("CFBundleShortVersionString", p.version.as_str()),
+        ("CFBundleShortVersionString", version),
         ("CFBundleExecutable", "SkyGlide"),
     ] {
-        let out = Command::new("/usr/bin/plutil")
-            .args(["-extract", k, "raw", "-o", "-"])
-            .arg(bundle.join("Contents/Info.plist"))
-            .output()?;
-        if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != v {
+        if !plist_matches(bundle, k, v)? {
             return Err(io::ErrorKind::InvalidData.into());
         }
     }
-    Ok(bundle)
+    Ok(())
 }
 #[cfg(windows)]
 fn restart(dest: &Path) -> io::Result<()> {
@@ -437,7 +448,7 @@ fn preserves_identity(installed: &Path, candidate: &Path) -> io::Result<bool> {
         }
         if let Some(requirement) = line.strip_prefix("designated => ") {
             return Ok(Command::new("/usr/bin/codesign")
-                .args(["--verify", "--strict", "-R"])
+                .args(["--verify", "--strict", "--all-architectures", "-R"])
                 .arg(format!("={requirement}"))
                 .arg(candidate)
                 .status()?
@@ -445,6 +456,67 @@ fn preserves_identity(installed: &Path, candidate: &Path) -> io::Result<bool> {
         }
     }
     Err(io::ErrorKind::InvalidData.into())
+}
+
+// Only the owner's opted-in build uses the locally signed copy of a preview.
+// The GitHub ZIP has already passed Ed25519, SHA-256, version and bundle checks.
+// No access to signing keys is required at update time.
+#[cfg(target_os = "macos")]
+fn mac_candidate(
+    installed: &Path,
+    public: PathBuf,
+    p: &Package,
+    home: Option<&Path>,
+) -> Result<PathBuf> {
+    if preserves_identity(installed, &public).map_err(|_| INVALID)? {
+        return Ok(public);
+    }
+    let signature = Command::new("/usr/bin/codesign")
+        .args(["-d", "-v"])
+        .arg(&public)
+        .output()
+        .map_err(|_| INVALID)?;
+    if !signature.status.success()
+        || !String::from_utf8_lossy(&signature.stderr)
+            .lines()
+            .any(|s| s == "Signature=adhoc")
+        || !plist_matches(installed, "SkyGlideLocalUpdates", "true").map_err(|_| INVALID)?
+    {
+        return Err("Signer changed. Install manually");
+    }
+    let missing = "Local update not prepared";
+    let source = home
+        .ok_or(missing)?
+        .join("Library/Application Support/SkyGlideUpdates")
+        .join(&p.signed.sha256)
+        .join("SkyGlide.update");
+    if !source.try_exists().map_err(|_| INVALID)? {
+        return Err(missing);
+    }
+    let validate = |path: &Path| -> io::Result<bool> {
+        Ok(path.symlink_metadata()?.is_dir()
+            && preserves_identity(installed, path)?
+            && plist_matches(path, "SkyGlideLocalUpdates", "true")?
+            && plist_matches(path, "SkyGlideSourceSHA256", &p.signed.sha256)?
+            && check_bundle(path, &p.version).is_ok())
+    };
+    if !validate(&source).map_err(|_| INVALID)? {
+        return Err(INVALID);
+    }
+    let dir = public.parent().ok_or(INSTALL)?.join("local");
+    fs::create_dir(&dir).map_err(|_| INSTALL)?;
+    let candidate = dir.join("SkyGlide.app");
+    if !Command::new("/usr/bin/ditto")
+        .arg(source)
+        .arg(&candidate)
+        .status()
+        .map_err(|_| INSTALL)?
+        .success()
+        || !validate(&candidate).map_err(|_| INVALID)?
+    {
+        return Err(INVALID);
+    }
+    Ok(candidate)
 }
 
 fn install(p: &Package) -> Result<()> {
@@ -472,9 +544,12 @@ fn install(p: &Package) -> Result<()> {
         .map_err(|_| INSTALL)?;
     let result = stage(&work, p).map_err(|_| INSTALL).and_then(|new| {
         #[cfg(target_os = "macos")]
-        if !preserves_identity(&dest, &new).map_err(|_| INVALID)? {
-            return Err("Signer changed. Install manually");
-        }
+        let new = mac_candidate(
+            &dest,
+            new,
+            p,
+            std::env::var_os("HOME").as_deref().map(Path::new),
+        )?;
         replace(&dest, &new, &backup, restart).map_err(|_| INSTALL)
     });
     // This directory was created exclusively for our signed package. The
