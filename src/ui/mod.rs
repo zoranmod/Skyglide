@@ -204,7 +204,11 @@ impl Scene {
             }
             y += height + 10.;
         }
-        let mut foot = format!("{} connected", app.route.row.len() - 1);
+        let mut foot = if app.route.row.len() == 1 && !cfg.paused.is_empty() {
+            format!("{} paused", cfg.paused.len())
+        } else {
+            format!("{} connected", app.route.row.len() - 1)
+        };
         match app.page {
             Page::Home => {
                 if paired {
@@ -592,6 +596,9 @@ impl Scene {
             }
         }
         v.h = f + 42.;
+        if let Some(row) = &mut v.row {
+            row.bottom = v.h - 52.;
+        }
         v
     }
 }
@@ -707,6 +714,25 @@ impl Panel {
         app.name.position(at, false);
         app.dirty = true;
         true
+    }
+    pub fn right_down(&mut self, x: i32, y: i32) -> bool {
+        if self.pressed.is_some() {
+            return false;
+        }
+        if let Some(Pick(id)) = self.hit(x, y) {
+            if self.scene.row.as_ref().is_some_and(|r| r.remote(id)) {
+                self.pressed = Some(TogglePause(id));
+                return true;
+            }
+        }
+        false
+    }
+    pub fn right_up(&mut self, x: i32, y: i32) -> Option<Action> {
+        let Some(TogglePause(id)) = self.pressed else {
+            return None;
+        };
+        self.pressed = None;
+        (self.hit(x, y) == Some(Pick(id))).then_some(TogglePause(id))
     }
     pub fn down(&mut self, x: i32, y: i32) {
         self.pressed = self.hit(x, y);
@@ -860,83 +886,95 @@ impl Panel {
         }
         buf.copy_from_slice(self.base.as_ref().unwrap().pix.data());
         let mut p = tiny_skia::PixmapMut::from_bytes(buf, w as u32, h as u32).unwrap();
-        for part in &self.scene.parts {
-            match *part {
-                Part::Card(y, height) => {
-                    let args = (u(X), u(y), u(self.scene.w - X) - u(X), u(y + height) - u(y));
-                    fill_rrect(
+        if let Some(row) = self.scene.row.as_ref().filter(|row| row.dragging()) {
+            fill_rrect(
+                &mut p,
+                u(0.),
+                u(0.),
+                self.scene.w * s,
+                (self.scene.h - 52.) * s,
+                12. * s,
+                glass_rgb(),
+                255,
+            );
+            row.paint_drag(&mut p, s);
+        } else {
+            for part in &self.scene.parts {
+                match *part {
+                    Part::Card(y, height) => {
+                        let args = (u(X), u(y), u(self.scene.w - X) - u(X), u(y + height) - u(y));
+                        fill_rrect(
+                            &mut p,
+                            args.0,
+                            args.1,
+                            args.2,
+                            args.3,
+                            10. * s,
+                            layer(),
+                            la(13),
+                        );
+                        stroke_rrect(
+                            &mut p,
+                            args.0,
+                            args.1,
+                            args.2,
+                            args.3,
+                            10. * s,
+                            1.,
+                            layer(),
+                            la(20),
+                        );
+                    }
+                    Part::Line(x, y) => fill_rect(
                         &mut p,
-                        args.0,
-                        args.1,
-                        args.2,
-                        args.3,
-                        10. * s,
-                        layer(),
-                        la(13),
-                    );
-                    stroke_rrect(
-                        &mut p,
-                        args.0,
-                        args.1,
-                        args.2,
-                        args.3,
-                        10. * s,
+                        u(x),
+                        u(y),
+                        u(self.scene.w - X - 8.) - u(x),
                         1.,
                         layer(),
-                        la(20),
-                    );
+                        la(16),
+                    ),
+                    Part::Fill([x, y, r, t], color, alpha) => fill_rrect(
+                        &mut p,
+                        u(x),
+                        u(y),
+                        u(x + r) - u(x),
+                        u(y + t) - u(y),
+                        7. * s,
+                        color,
+                        alpha,
+                    ),
+                    _ => {}
                 }
-                Part::Line(x, y) => fill_rect(
-                    &mut p,
-                    u(x),
-                    u(y),
-                    u(self.scene.w - X - 8.) - u(x),
-                    1.,
-                    layer(),
-                    la(16),
-                ),
-                Part::Fill([x, y, r, t], color, alpha) => fill_rrect(
-                    &mut p,
-                    u(x),
-                    u(y),
-                    u(x + r) - u(x),
-                    u(y + t) - u(y),
-                    7. * s,
-                    color,
-                    alpha,
-                ),
-                _ => {}
             }
-        }
-        let [x, y, r, t] = self.hover_box.map(|v| v.val());
-        let danger = matches!(self.hover, Some(Quit | Forget(_) | Remove));
-        let filled = matches!(
-            self.hover,
-            Some(
-                Agree
-                    | Back
-                    | SaveName
-                    | Update(crate::update::Step::Install | crate::update::Step::Download)
-            )
-        ) || matches!(self.hover,Some(Theme(n))if n==theme());
-        if let Some(row) = &self.scene.row {
-            if !row.dragging() {
+            let [x, y, r, t] = self.hover_box.map(|v| v.val());
+            let danger = matches!(self.hover, Some(Quit | Forget(_) | Remove));
+            let filled = matches!(
+                self.hover,
+                Some(
+                    Agree
+                        | Back
+                        | SaveName
+                        | Update(crate::update::Step::Install | crate::update::Step::Download)
+                )
+            ) || matches!(self.hover,Some(Theme(n))if n==theme());
+            if let Some(row) = &self.scene.row {
                 row.paint(&mut p, self.hover, s);
             }
-        }
-        if !filled && !matches!(self.hover, Some(Pick(_))) {
-            hover_tile(
-                &mut p,
-                u(x),
-                u(y),
-                r * s,
-                t * s,
-                7. * s,
-                self.on.val(),
-                danger,
-                r < 160.,
-                s,
-            )
+            if !filled && !matches!(self.hover, Some(Pick(_))) {
+                hover_tile(
+                    &mut p,
+                    u(x),
+                    u(y),
+                    r * s,
+                    t * s,
+                    7. * s,
+                    self.on.val(),
+                    danger,
+                    r < 160.,
+                    s,
+                )
+            }
         }
         let rise = |cy: f32| {
             if cy < 64. || cy > self.scene.h - 52. || anim::reduced() {
@@ -945,7 +983,13 @@ impl Panel {
                 8. * (1. - anim::ease_out((elapsed - ((cy - 64.) / 54.).floor() * 0.03) / 0.2))
             }
         };
+        let moving = self.scene.row.as_ref().is_some_and(Row::dragging);
         for part in &self.scene.parts {
+            if moving
+                && !matches!(part,Part::Symbol(_,y,..)|Part::Text(_,y,..)|Part::Fill([_,y,_,_],..) if *y>=self.scene.h-52.)
+            {
+                continue;
+            }
             match *part {
                 Part::Symbol(x, y, i, c) => icon(&mut p, i, u(x), u(y + rise(y)), 17. * s, c),
                 Part::Tile(y, i, c) => {
@@ -1088,9 +1132,6 @@ impl Panel {
                 }
                 _ => {}
             }
-        }
-        if let Some(row) = self.scene.row.as_ref().filter(|row| row.dragging()) {
-            row.paint(&mut p, self.hover, s);
         }
     }
 }

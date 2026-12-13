@@ -430,6 +430,17 @@ fn dispatch(kind: Kind, e: Ev) {
                     f.panel.down(x, y)
                 }
             }
+            Ev::RightDown(x, y) => {
+                f.panel.right_down(x, y);
+            }
+            // Control-click starts as a secondary click but ends with mouseUp.
+            Ev::RightUp(x, y) | Ev::MouseUp(x, y)
+                if matches!(f.panel.pressed, Some(Action::TogglePause(_))) =>
+            {
+                if let Some(a) = f.panel.right_up(x, y) {
+                    h.click(a)
+                }
+            }
             Ev::MouseUp(x, y) => {
                 if let Some(a) = f.panel.up(x, y) {
                     h.click(a)

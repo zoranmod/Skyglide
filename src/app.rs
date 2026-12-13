@@ -61,6 +61,7 @@ pub enum Action {
     Cancel,
     Theme(u8),
     Pick(Id),
+    TogglePause(Id),
     Place(Id, usize),
     Position(Id, crate::layout::Position),
     SwapSides,
@@ -212,7 +213,9 @@ impl App {
         self.route.cells.clear();
         self.route.row.clear();
         for (cell, p) in self.cfg.cells().into_iter().zip(&self.cfg.row) {
-            if p.id == self.cfg.me || self.links.contains_key(&p.id) {
+            if p.id == self.cfg.me
+                || (self.links.contains_key(&p.id) && !self.cfg.paused.contains(&p.id))
+            {
                 self.route.cells.push(cell);
                 self.route.row.push(p.id);
             }
@@ -297,8 +300,33 @@ impl App {
             other => other,
         };
         match a {
+            Action::TogglePause(id)
+                if self.open
+                    && matches!(self.page, Page::Home | Page::Settings)
+                    && id != cfg.me
+                    && cfg.row.iter().any(|p| p.id == id) =>
+            {
+                if cfg.paused.contains(&id) {
+                    cfg.paused.retain(|p| *p != id);
+                    self.save(cfg);
+                } else {
+                    cfg.paused.push(id);
+                    // Save and close admission before dropping the live transport.
+                    // A failed save keeps the previous session and tile intact.
+                    if self.save(cfg) {
+                        if self.engine.cursor_peer() == Some(id) {
+                            self.stop()
+                        }
+                        self.links.remove(&id);
+                    }
+                }
+            }
             Action::Select(id) => {
-                if id != cfg.me && self.input == InputStatus::Ready && self.online(&id) {
+                if id != cfg.me
+                    && !cfg.paused.contains(&id)
+                    && self.input == InputStatus::Ready
+                    && self.online(&id)
+                {
                     self.engine.start(&self.route, id, None, cursor, now);
                     self.flush();
                     return Command::Close;
@@ -414,6 +442,7 @@ impl App {
                 if let Page::Forget(id) = self.page {
                     if id != cfg.me {
                         cfg.row.retain(|p| p.id != id);
+                        cfg.paused.retain(|p| *p != id);
                         cfg.normalize_layout();
                         if self.save(cfg) {
                             self.links.remove(&id);
@@ -474,6 +503,9 @@ impl App {
                 self.cancel_pair()
             }
             Event::Review(r) => {
+                if self.cfg.paused.contains(&r.peer.id) {
+                    return;
+                }
                 if let Some(p) = self.pairing.as_mut() {
                     if p.review.is_none() && now < p.expires && self.open {
                         p.review = Some(r);
@@ -491,7 +523,7 @@ impl App {
                             .is_some_and(|r| r.serial == link.serial && r.peer.id == id)
                 });
                 let known = self.cfg.row.iter().any(|p| p.id == id);
-                if (!known && !approved) || id == self.cfg.me {
+                if self.cfg.paused.contains(&id) || (!known && !approved) || id == self.cfg.me {
                     return;
                 }
                 if approved {
@@ -548,7 +580,9 @@ impl App {
                 }
             }
             Event::Message(id, serial, m, at) => {
-                if !self.links.get(&id).is_some_and(|s| s.serial == serial) {
+                if self.cfg.paused.contains(&id)
+                    || !self.links.get(&id).is_some_and(|s| s.serial == serial)
+                {
                     return;
                 }
                 if now.saturating_duration_since(at) > Duration::from_millis(800) {
@@ -721,6 +755,54 @@ impl App {
 #[cfg(test)]
 mod panel_tests {
     use super::*;
+    #[test]
+    fn pausing_a_live_peer_closes_its_socket_and_rejects_late_events() {
+        use std::io::Read;
+        let mut app = App::new(Settings::new("Desktop").unwrap(), Screens(vec![]), false);
+        let peer = Settings::new("Laptop").unwrap().local().clone();
+        let other = Settings::new("Studio").unwrap().local().clone();
+        app.cfg.add_peer(peer.clone());
+        app.cfg.add_peer(other.clone());
+        app.show();
+        let (live, mut socket, _rx) = net::loopback_link(peer.clone(), 1);
+        let (second, _second_socket, _second_rx) = net::loopback_link(other.clone(), 2);
+        app.session(Event::Online(live), &mut || false);
+        app.session(Event::Online(second), &mut || false);
+        assert!(app.online(&peer.id) && app.online(&other.id));
+        app.click(Action::TogglePause(peer.id), Point::default());
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        assert_eq!(socket.read(&mut [0; 1]).unwrap(), 0);
+        assert!(!app.online(&peer.id) && app.online(&other.id));
+        let (late, _late_socket, _late_rx) = net::loopback_link(peer.clone(), 3);
+        app.session(Event::Online(late), &mut || false);
+        assert!(!app.online(&peer.id));
+        app.session(
+            Event::Message(
+                peer.id,
+                1,
+                Msg::Enter {
+                    epoch: 4,
+                    edge: None,
+                    keyboard: true,
+                    auto: true,
+                    handoff: true,
+                    exclusive: true,
+                    push_edges: None,
+                    vertical: None,
+                },
+                Instant::now(),
+            ),
+            &mut || panic!("paused peer attempted entry"),
+        );
+        assert!(app.open && !app.engine.active());
+        app.click(Action::TogglePause(peer.id), Point::default());
+        let (back, _socket, _again) = net::loopback_link(peer.clone(), 4);
+        app.session(Event::Online(back), &mut || false);
+        app.session(Event::Down(peer.id, 1), &mut || false);
+        assert!(app.online(&peer.id) && app.online(&other.id));
+    }
     #[test]
     fn only_an_idle_home_panel_can_yield_to_a_trusted_peer() {
         let mut app = App::new(Settings::new("Local").unwrap(), Screens(vec![]), false);

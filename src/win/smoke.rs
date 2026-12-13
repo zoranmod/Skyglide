@@ -153,6 +153,15 @@ fn hidden_window_panel() {
             h.app.dirty = true;
             h.refresh();
         });
+        for paused in [true, false] {
+            SendMessageW(hwnd, WM_RBUTTONDOWN, 2, (158 << 16) | 292);
+            SendMessageW(hwnd, WM_RBUTTONUP, 0, (158 << 16) | 292);
+            assert_eq!(
+                with_host(|h| h.app.cfg.paused.contains(&[3; 32])),
+                Some(paused)
+            );
+            assert_eq!(with_host(|h| h.app.page), Some(Page::Settings));
+        }
         let drag = |end: u32| {
             SendMessageW(hwnd, WM_LBUTTONDOWN, 1, (158 << 16) | 140);
             SendMessageW(hwnd, WM_MOUSEMOVE, 1, (158 << 16) | 292);

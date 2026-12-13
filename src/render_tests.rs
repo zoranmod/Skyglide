@@ -661,6 +661,9 @@ fn press_preview() {
         ("cross", 5, 1),
         ("settings", 5, 0),
         ("guide", 2, 1),
+        ("paused", 2, 1),
+        ("paused-dark", 5, 0),
+        ("magnet-many", 5, 0),
         ("six", 6, 1),
     ] {
         let mut a = demo_layout(n, theme);
@@ -671,6 +674,14 @@ fn press_preview() {
             a.cfg.position([1; 32], crate::layout::Position::Above);
         }
         let mut panel = Panel::new(&a, 3.);
+        if name.starts_with("paused") {
+            a.click(Action::TogglePause([1; 32]), Point::default());
+            panel.sync(&a);
+        }
+        if name == "magnet-many" {
+            panel.down(330, 800);
+            panel.motion(650, 800);
+        }
         if name == "guide" {
             panel.down(330, 465);
             panel.motion(344, 212);
@@ -679,5 +690,90 @@ fn press_preview() {
         let mut p = tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
         panel.paint(p.data_mut(), None);
         fs::write(format!("target/previews/{name}.png"), image(&p)).unwrap();
+    }
+}
+
+#[test]
+fn secondary_click_only_toggles_the_same_remote_tile_and_survives_restart() {
+    for scale in [0.75, 1., 1.25, 1.5, 2.] {
+        let mut app = demo_layout(2, 1);
+        let id = app.cfg.row[0].id;
+        let original = app.cfg.cells();
+        let legacy = serde_json::to_vec(&app.cfg).unwrap();
+        assert!(!String::from_utf8_lossy(&legacy).contains("paused"));
+        let mut panel = Panel::new(&app, scale);
+        let [left, right, y] = [120., 270., 155.].map(|v| (v * scale) as i32);
+        assert!(!panel.right_down(right, y));
+        assert_eq!(panel.right_up(left, y), None);
+        assert!(panel.right_down(left, y));
+        assert_eq!(panel.right_up(right, y), None);
+        panel.down(left, y);
+        assert!(!panel.right_down(left, y));
+        panel.cancel_drag();
+        assert!(panel.right_down(left, y));
+        let action = panel.right_up(left, y).unwrap();
+        assert_eq!(action, Action::TogglePause(id));
+        app.click(action, Point::default());
+        assert!(!app.online(&id));
+        assert!(app.click(Action::Pick(id), Point::default()) == crate::app::Command::None);
+        assert!(!app.engine.active());
+        let cfg: Settings = serde_json::from_slice(&serde_json::to_vec(&app.cfg).unwrap()).unwrap();
+        assert_eq!(cfg.paused, [id]);
+        assert_eq!(cfg.cells(), original);
+        assert_eq!(cfg.row[0].id, id);
+        app = App::new(cfg, Screens(vec![]), false);
+        app.show();
+        app.page = Page::Settings;
+        let mut panel = Panel::new(&app, scale);
+        assert!(panel.right_down(left, y));
+        app.click(panel.right_up(left, y).unwrap(), Point::default());
+        assert!(app.cfg.paused.is_empty());
+        assert_eq!(app.cfg.cells(), original);
+        app.click(Action::TogglePause(app.cfg.me), Point::default());
+        assert!(app.cfg.paused.is_empty());
+        app.click(Action::TogglePause(id), Point::default());
+        app.click(Action::Forget(id), Point::default());
+        app.click(Action::Remove, Point::default());
+        assert!(app.cfg.paused.is_empty());
+    }
+}
+
+#[test]
+fn magnetic_preview_is_reversible_and_can_reach_all_four_positions() {
+    use crate::layout::Cell;
+    for scale in [0.75, 1., 1.25, 1.5, 2.] {
+        let mut app = demo_layout(2, 1);
+        let id = app.cfg.row[0].id;
+        let mut panel = Panel::new(&app, scale);
+        for target in [Cell(0, -1), Cell(1, 0), Cell(0, 1), Cell(-1, 0)] {
+            let cells = app.cfg.cells();
+            let from = cells[app.cfg.row.iter().position(|p| p.id == id).unwrap()];
+            let top = cells.iter().map(|c| c.1).min().unwrap();
+            let stack = app.cfg.stack.is_some();
+            let px = |v: f32| (v * scale) as i32;
+            let x = px(if stack {
+                196.
+            } else {
+                125. + 142. * from.0 as f32
+            });
+            let y = px(161. + 112. * (from.1 - top) as f32);
+            let dx = px(196. + 104. * target.0 as f32);
+            let dy = px(if stack { 217. } else { 161. } + 84. * target.1 as f32);
+            assert_eq!(panel.hit(x, y), Some(Action::Pick(id)));
+            panel.down(x, y);
+            panel.motion(dx, dy);
+            panel.sync(&app);
+            assert_eq!(cells, app.cfg.cells());
+            assert_eq!(panel.up(0, 0), None);
+            panel.down(x, y);
+            panel.motion(dx, dy);
+            let action = panel.up(dx, dy).unwrap();
+            app.click(action, Point::default());
+            panel.sync(&app);
+            let at = app.cfg.row.iter().position(|p| p.id == id).unwrap();
+            let c = app.cfg.cells();
+            assert_eq!(Cell(c[at].0 - c[1 - at].0, c[at].1 - c[1 - at].1), target);
+            assert!(!app.engine.active());
+        }
     }
 }

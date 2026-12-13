@@ -7,7 +7,9 @@ Use two unlocked computers with local input available. Leave applications contai
 - [ ] Pair a Windows PC and a Mac. Verify that cancelling at either end leaves no new access. Reopen pairing and confirm the same six digits on both.
 - [ ] Allow the necessary Mac input permissions. Check that no screen recording permission is requested. Reopen the app if macOS asks.
 - [ ] Upgrade both computers from a horizontal layout. Confirm the old order, names, pairings and toggles remain intact.
-- [ ] Drag a computer onto Above and Below. Verify resizing, reopening, swapping, cancelling a drag with Esc and returning a tile to the row. Try Shift + Up/Down in Settings.
+- [ ] Drag a computer above or below the other. Check that the new position snaps into view before release and that no direction labels appear. Verify resizing, reopening, swapping, cancelling a drag with Esc and returning a tile to the row. Try Shift + Up/Down in Settings.
+- [ ] Right-click a remote tile in Home and Settings, including Control-click on macOS. Check the diagonal stroke and the reverse animation. With reduced motion, the final state should appear immediately.
+- [ ] While paused, check that manual and automatic input transfers fail from both computers, including after restarting the app. Resume on the same machine. Check that the pair reconnects without a new code and retains its layout and nickname. A third computer should remain available.
 - [ ] Cross top and bottom in both directions at 25%, 50% and 75% width. Check wave position and relative arrival on different resolutions. Repeat with resistance off and with the keyboard staying local.
 - [ ] Test three to six independent computers, including a cross. From the centre try each occupied edge and return. Try travelling from one remote computer through the centre to a third. Disconnect a peer and check the remaining routes, then reconnect.
 - [ ] On one computer with vertically stacked displays, cross an internal seam and verify that only the outer edge can switch computers.

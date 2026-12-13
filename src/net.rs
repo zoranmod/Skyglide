@@ -49,6 +49,22 @@ impl Drop for Link {
         let _ = self.socket.shutdown(Shutdown::Both);
     }
 }
+#[cfg(test)]
+pub(crate) fn loopback_link(peer: Peer, serial: u64) -> (Link, TcpStream, Receiver<Msg>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (tx, rx) = mpsc::sync_channel(16);
+    (
+        Link {
+            peer,
+            serial,
+            tx,
+            socket,
+        },
+        listener.accept().unwrap().0,
+        rx,
+    )
+}
 pub enum Event {
     Review(Review),
     Online(Link),
@@ -61,6 +77,7 @@ pub enum Event {
 struct Policy {
     local_name: String,
     known: Vec<Id>,
+    paused: Vec<Id>,
     pairing: Option<Instant>,
     busy: HashSet<Tag>,
     reviewing: Option<u64>,
@@ -70,10 +87,11 @@ impl Policy {
         self.pairing.is_some_and(|until| until > Instant::now())
     }
     fn permits(&self, id: &Id) -> bool {
-        self.known.contains(id) || self.pairing()
+        !self.paused.contains(id) && (self.known.contains(id) || self.pairing())
     }
     fn interesting(&self, t: Tag, offered: bool) -> bool {
-        !self.busy.contains(&t)
+        !self.paused.iter().any(|id| tag(id) == t)
+            && !self.busy.contains(&t)
             && ((offered && self.pairing() && self.reviewing.is_none())
                 || self.known.iter().any(|id| tag(id) == t))
     }
@@ -87,9 +105,10 @@ impl Access {
         a.known = c
             .row
             .iter()
-            .filter(|x| x.id != c.me)
+            .filter(|x| x.id != c.me && !c.paused.contains(&x.id))
             .map(|x| x.id)
             .collect();
+        a.paused.clone_from(&c.paused);
         a.pairing = until;
     }
 }
@@ -400,7 +419,7 @@ fn connect(
     if !known || !trusted {
         {
             let mut p = h.policy();
-            if !p.pairing() || p.reviewing.is_some() {
+            if !p.permits(&id) || !p.pairing() || p.reviewing.is_some() {
                 return Err("pairing is closed".into());
             }
             p.reviewing = Some(serial);
@@ -483,6 +502,23 @@ mod tests {
         assert_eq!(receive(&mut s, &key, &mut buf).unwrap(), 4);
         assert_eq!(&buf[..4], b"test");
         assert_eq!(c, client.join().unwrap());
+    }
+    #[test]
+    fn pause_blocks_discovery_and_handshakes_even_during_pairing() {
+        let id = [7; 32];
+        let mut policy = Policy {
+            known: vec![id],
+            paused: vec![id],
+            pairing: Some(Instant::now() + Duration::from_secs(30)),
+            ..Default::default()
+        };
+        assert!(!policy.interesting(tag(&id), true));
+        assert!(!policy.interesting(tag(&id), false));
+        assert!(!policy.permits(&id));
+        assert!(policy.permits(&[8; 32]));
+        policy.paused.clear();
+        assert!(policy.interesting(tag(&id), false));
+        assert!(policy.permits(&id));
     }
     #[test]
     fn discovery_cannot_grant_trust() {

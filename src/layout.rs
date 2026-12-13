@@ -48,7 +48,87 @@ impl Stack {
         }
     }
 }
+// A drag can preview the same operation as a drop without cloning any
+// credentials, mutating preferences or changing the live route.
+#[derive(Clone)]
+pub struct Arrangement {
+    pub row: Vec<Peer>,
+    pub stack: Option<Stack>,
+}
+
 impl Settings {
+    pub fn add_peer(&mut self, p: Peer) {
+        let id = p.id;
+        self.row.push(p);
+        if self.row.len() >= 4 {
+            if self.stack.is_none_or(|s| s.above.is_none()) {
+                self.position(id, Position::Above);
+            } else if self.stack.is_some_and(|s| s.below.is_none()) {
+                self.position(id, Position::Below);
+            }
+        }
+    }
+
+    pub fn arrangement(&self) -> Arrangement {
+        Arrangement {
+            row: self.row.clone(),
+            stack: self.stack,
+        }
+    }
+    pub fn cells(&self) -> Vec<Cell> {
+        cells(&self.row, self.stack)
+    }
+    fn change_layout<T>(&mut self, edit: impl FnOnce(&mut Arrangement) -> T) -> T {
+        let mut layout = Arrangement {
+            row: std::mem::take(&mut self.row),
+            stack: self.stack,
+        };
+        let result = edit(&mut layout);
+        self.row = layout.row;
+        self.stack = layout.stack;
+        result
+    }
+    pub fn normalize_layout(&mut self) {
+        self.change_layout(Arrangement::normalize_layout)
+    }
+    pub fn position(&mut self, id: Id, pos: Position) -> bool {
+        self.change_layout(|a| a.position(id, pos))
+    }
+    pub fn place(&mut self, from: usize, to: usize) {
+        self.change_layout(|a| a.place(from, to))
+    }
+}
+
+fn cells(row: &[Peer], stack: Option<Stack>) -> Vec<Cell> {
+    let mut x = 0;
+    let mut hub = 0;
+    let mut cells: Vec<_> = row
+        .iter()
+        .map(|p| {
+            let y = stack.map_or(0, |s| s.level(p.id));
+            let c = Cell(x, y);
+            if stack.is_some_and(|s| s.hub == p.id) {
+                hub = x
+            }
+            if y == 0 {
+                x += 1
+            }
+            c
+        })
+        .collect();
+    for c in &mut cells {
+        if c.1 != 0 {
+            c.0 = hub
+        }
+    }
+    cells
+}
+
+impl Arrangement {
+    pub fn cells(&self) -> Vec<Cell> {
+        cells(&self.row, self.stack)
+    }
+
     pub fn normalize_layout(&mut self) {
         let Some(mut s) = self.stack else { return };
         let exists = |id| self.row.iter().any(|p| p.id == id);
@@ -65,42 +145,7 @@ impl Settings {
         }
         self.stack = (s.above.is_some() || s.below.is_some()).then_some(s);
     }
-    pub fn cells(&self) -> Vec<Cell> {
-        let mut x = 0;
-        let mut hub = 0;
-        let mut cells: Vec<_> = self
-            .row
-            .iter()
-            .map(|p| {
-                let y = self.stack.map_or(0, |s| s.level(p.id));
-                let c = Cell(x, y);
-                if self.stack.is_some_and(|s| s.hub == p.id) {
-                    hub = x
-                }
-                if y == 0 {
-                    x += 1
-                }
-                c
-            })
-            .collect();
-        for c in &mut cells {
-            if c.1 != 0 {
-                c.0 = hub
-            }
-        }
-        cells
-    }
-    pub fn add_peer(&mut self, p: Peer) {
-        let id = p.id;
-        self.row.push(p);
-        if self.row.len() >= 4 {
-            if self.stack.is_none_or(|s| s.above.is_none()) {
-                self.position(id, Position::Above);
-            } else if self.stack.is_some_and(|s| s.below.is_none()) {
-                self.position(id, Position::Below);
-            }
-        }
-    }
+
     pub fn place(&mut self, from: usize, to: usize) {
         if let Some(stack) = &mut self.stack {
             stack.swap(self.row[from].id, self.row[to].id);

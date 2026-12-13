@@ -33,6 +33,9 @@ pub struct Settings {
     pub private: Id,
     pub me: Id,
     pub row: Vec<Peer>,
+    // Local preference, never advertised. Keep the pairing and its cell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paused: Vec<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack: Option<crate::layout::Stack>,
     pub auto: bool,
@@ -93,6 +96,7 @@ impl Settings {
             me,
             private: kp.private.try_into().map_err(|_| invalid())?,
             row: vec![local],
+            paused: Vec::new(),
             stack: None,
             auto: true,
             edge_resistance: default_resistance(),
@@ -135,6 +139,10 @@ impl Settings {
                 p.mac = cfg!(target_os = "macos")
             }
         }
+        cfg.paused
+            .retain(|id| *id != cfg.me && cfg.row.iter().any(|p| p.id == *id));
+        cfg.paused.sort_unstable();
+        cfg.paused.dedup();
         cfg.normalize_layout();
         cfg.theme = cfg.theme.min(2);
         cfg.save()?;

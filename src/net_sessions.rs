@@ -300,3 +300,30 @@ fn unilateral_removal_blocks_reconnect() {
         ))
     }
 }
+
+#[test]
+fn paused_peer_cannot_reconnect_in_either_direction_until_resumed() {
+    let mut a = Settings::new("A").unwrap();
+    let mut b = Settings::new("B").unwrap();
+    trust(&mut a, &mut b);
+    a.paused.push(b.me);
+    for (sender, receiver) in [(&a, &b), (&b, &a)] {
+        for pairing in [false, true] {
+            let (left, right) = session(sender, receiver, pairing);
+            for rx in [left, right] {
+                assert!(matches!(
+                    rx.recv_timeout(Duration::from_secs(5)),
+                    Ok(Event::Down(..)) | Err(mpsc::RecvTimeoutError::Disconnected)
+                ))
+            }
+        }
+    }
+    a.paused.clear();
+    let (left, right) = session(&a, &b, false);
+    let Event::Online(_a) = next(&left) else {
+        panic!("Resume failed")
+    };
+    let Event::Online(_b) = next(&right) else {
+        panic!("Resume failed")
+    };
+}

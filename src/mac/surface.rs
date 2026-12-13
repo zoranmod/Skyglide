@@ -26,6 +26,7 @@ pub enum Ev {
     MouseDown(i32, i32),
     MouseMove(i32, i32),
     MouseUp(i32, i32),
+    RightDown(i32, i32),
     RightUp(i32, i32),
     /// The middle button went down (AppKit's button 2; a side button is not it).
     MiddleDown(i32, i32),
@@ -126,7 +127,8 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, e: &NSEvent) {
             let (x, y) = self.at(e);
-            self.send(Ev::MouseDown(x, y));
+            let flags:usize=unsafe{msg_send![e,modifierFlags]};
+            self.send(if flags & (1<<18)!=0 { Ev::RightDown(x,y) } else { Ev::MouseDown(x,y) });
         }
 
         #[unsafe(method(mouseDragged:))]
@@ -186,7 +188,9 @@ define_class!(
 
         // (taken here so the system does not show its own menu on a right click)
         #[unsafe(method(rightMouseDown:))]
-        fn right_mouse_down(&self, _e: &NSEvent) {}
+        fn right_mouse_down(&self,e:&NSEvent) {
+            let (x,y)=self.at(e);self.send(Ev::RightDown(x,y));
+        }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _e: &NSEvent) {

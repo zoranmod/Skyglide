@@ -561,6 +561,21 @@ impl Host {
                     HTTRANSPARENT as isize
                 });
             }
+            WM_RBUTTONDOWN | WM_RBUTTONUP => {
+                let f = self.fly.as_mut()?;
+                let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
+                if m == WM_RBUTTONDOWN {
+                    if f.panel.right_down(x, y) {
+                        SetCapture(self.hwnd);
+                    }
+                } else if matches!(f.panel.pressed, Some(Action::TogglePause(_))) {
+                    let action = f.panel.right_up(x, y);
+                    ReleaseCapture();
+                    if let Some(a) = action {
+                        self.click(a)
+                    }
+                }
+            }
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP => {
                 let f = self.fly.as_mut()?;
                 let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
