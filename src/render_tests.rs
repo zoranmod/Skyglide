@@ -541,3 +541,143 @@ fn preview() {
         }
     }
 }
+fn demo_layout(n: usize, theme: u8) -> App {
+    let mut a = example();
+    a.cfg.theme = theme;
+    a.cfg.keyboard = true;
+    let devices = [
+        ("MacBook Pro", true),
+        ("Studio PC", false),
+        ("MacBook Air", true),
+        ("Office PC", false),
+        ("Work PC", false),
+    ];
+    for (i, &(name, mac)) in devices.iter().take(n - 1).enumerate() {
+        let id = [i as u8 + 1; 32];
+        a.cfg.add_peer(Peer {
+            id,
+            name: name.into(),
+            mac,
+            alias: None,
+        });
+        a.route.row.push(id);
+        if i == 0 {
+            a.cfg.place(0, 1)
+        }
+    }
+    a.show();
+    a
+}
+
+#[test]
+fn vertical_drag_resize_swap_cancel_and_restore_at_five_scales() {
+    use crate::layout::{Cell, Position};
+    for s in [0.75, 1., 1.25, 1.5, 2.] {
+        let mut a = demo_layout(2, 1);
+        let mut p = Panel::new(&a, s);
+        let first = a.cfg.row[0].id;
+        let initial = p.size();
+        let [x, y, top, bottom, mid, side] =
+            [112., 155., 70., 243., 196., 84.].map(|v| (v * s) as i32);
+        p.down(x, y);
+        p.motion(x, top);
+        assert!(p.cancel_drag());
+        assert_eq!(p.up(x, top), None);
+        p.down(x, y);
+        p.motion(x, top);
+        let act = p.up(x, top).unwrap();
+        assert_eq!(act, Action::Position(first, Position::Above));
+        a.click(act, Point::default());
+        p.sync(&a);
+        assert_eq!(p.size().1, initial.1 + (112. * s) as i32);
+        assert_eq!(p.hit(mid, y), Some(Action::Pick(first)));
+        assert_eq!(
+            p.hit(mid, y + (112. * s) as i32),
+            Some(Action::Pick(a.cfg.me))
+        );
+        let cfg: Settings = serde_json::from_slice(&serde_json::to_vec(&a.cfg).unwrap()).unwrap();
+        assert_eq!(cfg.cells(), [Cell(0, -1), Cell(0, 0)]);
+        a.click(Action::SwapSides, Point::default());
+        p.sync(&a);
+        assert_eq!(p.hit(mid, y), Some(Action::Pick(a.cfg.me)));
+        p.down(mid, y);
+        let act = p.up(side, y).unwrap();
+        a.click(act, Point::default());
+        p.sync(&a);
+        assert_eq!(p.size(), initial);
+        assert_eq!(a.cfg.row[0].id, a.cfg.me);
+        p.down(x, y);
+        let act = p.up(x, bottom).unwrap();
+        assert_eq!(act, Action::Position(a.cfg.me, Position::Below));
+        a.click(act, Point::default());
+        p.sync(&a);
+        assert_eq!(a.cfg.cells(), [Cell(0, 1), Cell(0, 0)]);
+        assert!(!a.engine.active());
+    }
+}
+
+#[test]
+fn layout_is_connected_and_unique_when_rearranging_and_removing_devices() {
+    use crate::layout::{Cell, Position::*};
+    for n in 2..=6 {
+        let mut cfg = demo_layout(n, 1).cfg;
+        if n == 5 {
+            assert_eq!(
+                cfg.cells(),
+                [Cell(0, 0), Cell(1, 0), Cell(2, 0), Cell(1, -1), Cell(1, 1)]
+            )
+        }
+        for i in 0..160 {
+            let id = cfg.row[(i * 7 + i / 4) % n].id;
+            cfg.position(id, [Left, Above, Right, Below][i % 4]);
+            if i % 3 == 0 {
+                cfg.place(i % n, (i + 1) % n)
+            }
+            for k in 0..n {
+                let mut copy = cfg.clone();
+                if copy.row[k].id != copy.me {
+                    copy.row.remove(k);
+                    copy.normalize_layout()
+                }
+                let cells = copy.cells();
+                for (j, c) in cells.iter().enumerate() {
+                    assert!(!cells[..j].contains(c));
+                    assert!(c.1 == 0 || cells.contains(&Cell(c.0, 0)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "Offline artwork from fictional devices, without a network or desktop capture"]
+fn press_preview() {
+    anim::set_reduced(true);
+    fs::create_dir_all("target/previews").unwrap();
+    for (name, n, theme) in [
+        ("desk", 2, 1),
+        ("column", 2, 0),
+        ("row", 3, 0),
+        ("cross", 5, 1),
+        ("settings", 5, 0),
+        ("guide", 2, 1),
+        ("six", 6, 1),
+    ] {
+        let mut a = demo_layout(n, theme);
+        if name == "settings" {
+            a.page = Page::Settings;
+        }
+        if name == "column" {
+            a.cfg.position([1; 32], crate::layout::Position::Above);
+        }
+        let mut panel = Panel::new(&a, 3.);
+        if name == "guide" {
+            panel.down(330, 465);
+            panel.motion(344, 212);
+        }
+        let (w, h) = panel.size();
+        let mut p = tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
+        panel.paint(p.data_mut(), None);
+        fs::write(format!("target/previews/{name}.png"), image(&p)).unwrap();
+    }
+}

@@ -33,6 +33,8 @@ pub struct Settings {
     pub private: Id,
     pub me: Id,
     pub row: Vec<Peer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<crate::layout::Stack>,
     pub auto: bool,
     #[serde(default = "default_resistance")]
     pub edge_resistance: bool,
@@ -91,6 +93,7 @@ impl Settings {
             me,
             private: kp.private.try_into().map_err(|_| invalid())?,
             row: vec![local],
+            stack: None,
             auto: true,
             edge_resistance: default_resistance(),
             keyboard: false,
@@ -132,6 +135,7 @@ impl Settings {
                 p.mac = cfg!(target_os = "macos")
             }
         }
+        cfg.normalize_layout();
         cfg.theme = cfg.theme.min(2);
         cfg.save()?;
         Ok(cfg)

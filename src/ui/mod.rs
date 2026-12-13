@@ -22,7 +22,8 @@ const X: f32 = 12.;
 type Rect = [f32; 4];
 
 pub fn panel_width(app: &App) -> f32 {
-    let row_width = 40. + 104. * app.cfg.row.len() as f32;
+    let columns = screens::columns(&app.cfg);
+    let row_width = 40. + if columns == 3 { 116. } else { 104. } * columns as f32;
     match app.page {
         Page::Settings => row_width.max(360.),
         Page::Home => row_width.max(W),
@@ -129,6 +130,7 @@ impl Scene {
             h: 0.,
         };
         let cfg = &app.cfg;
+        let extra = screens::extra_height(app);
         let paired = cfg.row.len() > 1;
         let header = match app.page {
             Page::Home if paired => ("SkyGlide", "Click to control · Drag to arrange"),
@@ -207,15 +209,19 @@ impl Scene {
             Page::Home => {
                 if paired {
                     let two = cfg.row.len() == 2;
-                    let height = if two { 160. } else { 122. };
+                    let height = extra + if two { 160. } else { 122. };
                     v.parts.push(Card(y, height));
                     v.screens(app, y);
                     if two {
-                        v.parts.push(Line(20., y + 120.));
+                        v.parts.push(Line(20., y + 120. + extra));
                         v.button(
-                            [X + 5., y + 123., width - 10., 34.],
+                            [X + 5., y + 123. + extra, width - 10., 34.],
                             SwapSides,
-                            "Swap sides",
+                            if cfg.stack.is_some() {
+                                "Swap positions"
+                            } else {
+                                "Swap sides"
+                            },
                             Some(Icon::Swap),
                             false,
                         );
@@ -278,9 +284,9 @@ impl Scene {
                 }
             }
             Page::Settings => {
-                v.parts.push(Card(y, 166.));
+                v.parts.push(Card(y, 166. + extra));
                 v.screens(app, y);
-                y += 122.;
+                y += 122. + extra;
                 v.parts.push(Line(24., y));
                 let device = cfg
                     .row
@@ -705,12 +711,12 @@ impl Panel {
     pub fn down(&mut self, x: i32, y: i32) {
         self.pressed = self.hit(x, y);
         if let (Some(Pick(id)), Some(row)) = (self.pressed, &mut self.scene.row) {
-            row.begin(id, x as f32 / self.scale - M)
+            row.begin(id, x as f32 / self.scale - M, y as f32 / self.scale - M)
         }
     }
     pub fn motion(&mut self, x: i32, y: i32) -> bool {
         if let Some(row) = &mut self.scene.row {
-            if row.drag(x as f32 / self.scale - M) {
+            if row.drag(x as f32 / self.scale - M, y as f32 / self.scale - M) {
                 return true;
             }
         }
@@ -727,6 +733,9 @@ impl Panel {
     pub fn cancel_drag(&mut self) -> bool {
         self.pressed = None;
         self.scene.row.as_mut().is_some_and(Row::cancel)
+    }
+    pub fn vertical(&self, above: bool) -> Option<Action> {
+        self.scene.row.as_ref()?.vertical(self.hover, above)
     }
     pub fn reorder(&self, right: bool) -> Option<Action> {
         self.scene.row.as_ref()?.step(self.hover, right)
@@ -911,7 +920,9 @@ impl Panel {
             )
         ) || matches!(self.hover,Some(Theme(n))if n==theme());
         if let Some(row) = &self.scene.row {
-            row.paint(&mut p, self.hover, s);
+            if !row.dragging() {
+                row.paint(&mut p, self.hover, s);
+            }
         }
         if !filled && !matches!(self.hover, Some(Pick(_))) {
             hover_tile(
@@ -1077,6 +1088,9 @@ impl Panel {
                 }
                 _ => {}
             }
+        }
+        if let Some(row) = self.scene.row.as_ref().filter(|row| row.dragging()) {
+            row.paint(&mut p, self.hover, s);
         }
     }
 }

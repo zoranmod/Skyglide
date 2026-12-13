@@ -87,17 +87,23 @@ pub fn icon(p: &mut PixmapMut, i: Icon, cx: f32, cy: f32, z: f32, rgb: u32) {
             b.line_to(17., 13.5);
         }
         Icon::Mouse => {
-            rect(&mut b, 4., 1.2, 12., 17.6, 6.);
-            line(&mut b, 10., 5., 10., 8.);
+            b.move_to(2., 3.);
+            b.quad_to(1.5, 1.2, 3.3, 1.9);
+            b.line_to(18., 8.1);
+            b.quad_to(19.8, 9., 17.8, 9.8);
+            b.line_to(11.8, 11.7);
+            b.line_to(9.7, 17.9);
+            b.quad_to(9., 19.6, 8.2, 18.);
+            b.close();
         }
         Icon::Keyboard => {
-            rect(&mut b, 1., 4., 18., 12., 2.);
-            for y in [7., 10.] {
-                for x in [4., 7., 10., 13., 16.] {
-                    line(&mut b, x, y, x + 0.01, y)
+            rect(&mut b, 0.3, 3., 19.4, 14., 2.3);
+            for y in [6.5, 10.] {
+                for x in [3.6, 6.8, 10., 13.2, 16.4] {
+                    b.push_circle(x, y, 0.98);
                 }
             }
-            line(&mut b, 6.3, 13., 13.7, 13.);
+            rect(&mut b, 5., 12.6, 10., 1.8, 0.8);
         }
         Icon::Swap => {
             line(&mut b, 2., 6., 17., 6.);
@@ -181,6 +187,16 @@ pub fn icon(p: &mut PixmapMut, i: Icon, cx: f32, cy: f32, z: f32, rgb: u32) {
         ..Default::default()
     };
     if let Some(q) = b.finish() {
+        if matches!(i, Icon::Mouse | Icon::Keyboard) {
+            p.fill_path(
+                &q,
+                &paint(rgb, 255),
+                FillRule::EvenOdd,
+                Transform::from_scale(z / 20., z / 20.).post_translate(cx - z / 2., cy - z / 2.),
+                None,
+            );
+            return;
+        }
         p.stroke_path(
             &q,
             &paint(rgb, 255),

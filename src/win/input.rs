@@ -150,15 +150,21 @@ pub unsafe fn edge_move(app: &mut crate::app::App, handle: LPARAM) {
         return;
     }
     let m = packet.data.mouse;
-    if m.usFlags & MOUSE_MOVE_ABSOLUTE != 0 || m.ulExtraInformation == OURS as u32 || m.lLastX == 0
+    if m.usFlags & MOUSE_MOVE_ABSOLUTE != 0
+        || m.ulExtraInformation == OURS as u32
+        || (m.lLastX == 0 && m.lLastY == 0)
     {
         return;
     }
     // This is an independent path to the edge. A clamped LL mouse move
     // may have produced no delta, or the UI could have missed that callback.
     let point = cursor();
-    if app.engine.raw_edge_sample(&app.route, point, m.lLastX) {
-        app.local_move(point, m.lLastX, dragging(app.cfg.keyboard));
+    let delta = Point {
+        x: m.lLastX,
+        y: m.lLastY,
+    };
+    if app.engine.raw_motion(&app.route, point, delta) {
+        app.local_motion(point, delta, dragging(app.cfg.keyboard));
     }
 }
 
@@ -247,8 +253,8 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             return app.engine.hidden();
                         }
                         let raw = h.hooks.as_ref().is_some_and(|hooks| hooks.edge_motion);
-                        let dx = app.engine.hook_dx(&app.route, p, old, raw);
-                        return app.local_move(p, dx, dragging(app.cfg.keyboard));
+                        let delta = app.engine.hook_motion(&app.route, p, old, raw);
+                        return app.local_motion(p, delta, dragging(app.cfg.keyboard));
                     }
                     return false;
                 }

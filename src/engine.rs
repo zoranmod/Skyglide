@@ -1,6 +1,6 @@
 //! Only the physical source chooses the next computer. A receiving peer
 //! cannot forward events, choose a third peer, or start a second session.
-use crate::config::Id;
+use crate::{config::Id, layout::Cell};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -37,17 +37,45 @@ impl Screen {
 pub enum Side {
     Left,
     Right,
+    Top,
+    Bottom,
 }
 impl Side {
     fn other(self) -> Self {
-        if self == Side::Left {
-            Side::Right
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+            Self::Top => Self::Bottom,
+            Self::Bottom => Self::Top,
+        }
+    }
+    pub fn vertical(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
+    pub fn along(self, p: Point) -> i32 {
+        if self.vertical() {
+            p.x
         } else {
-            Side::Left
+            p.y
+        }
+    }
+    fn normal(self, p: Point) -> i32 {
+        if self.vertical() {
+            p.y
+        } else {
+            p.x
+        }
+    }
+    fn border(self, r: Screen) -> i32 {
+        match self {
+            Self::Left => r.x,
+            Self::Right => r.x + r.w - 1,
+            Self::Top => r.y,
+            Self::Bottom => r.y + r.h - 1,
         }
     }
 }
-// Heights are fractions of an edge, independent of DPI or resolution.
+// The original wire name "height" also carries relative X at top/bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Edge {
     pub side: Side,
@@ -81,6 +109,8 @@ impl Screens {
             .min_by_key(|r| match s {
                 Side::Left => r.x,
                 Side::Right => -(r.x + r.w),
+                Side::Top => r.y,
+                Side::Bottom => -(r.y + r.h),
             })
             .unwrap()
     }
@@ -89,40 +119,49 @@ impl Screens {
             return self.0[0].center();
         };
         let r = self.exterior(e.side);
-        let x = if e.side == Side::Left {
-            r.x + 4
+        let offset = |n| ((n - 1) as f64 * f64::from(e.height) / 65535.).round() as i32;
+        let inward = if matches!(e.side, Side::Left | Side::Top) {
+            4
         } else {
-            r.x + r.w - 5
+            -4
         };
-        r.near(Point {
-            x,
-            y: r.y + ((r.h - 1) as f64 * e.height as f64 / 65535.).round() as i32,
+        let normal = e.side.border(r) + inward;
+        r.near(if e.side.vertical() {
+            Point {
+                x: r.x + offset(r.w),
+                y: normal,
+            }
+        } else {
+            Point {
+                x: normal,
+                y: r.y + offset(r.h),
+            }
         })
     }
-    fn edge(&self, p: Point, dx: i32) -> Option<Edge> {
-        let side = if dx < 0 {
-            Side::Left
-        } else if dx > 0 {
-            Side::Right
-        } else {
-            return None;
-        };
+    fn edge(&self, p: Point, delta: Point) -> Option<Edge> {
         let r = self.nearest(p);
-        // Never steal an internal seam or the corners used for window controls.
-        let outer = self.exterior(side);
-        if p.y < r.y + 5 || p.y >= r.y + r.h - 5 {
-            return None;
+        let p = r.near(p);
+        let horizontal = if delta.x < 0 { Side::Left } else { Side::Right };
+        let vertical = if delta.y < 0 { Side::Top } else { Side::Bottom };
+        for side in [horizontal, vertical] {
+            if side.normal(delta) == 0 || side.normal(p) != side.border(r) {
+                continue;
+            }
+            let (start, len) = if side.vertical() {
+                (r.x, r.w)
+            } else {
+                (r.y, r.h)
+            };
+            let along = side.along(p) - start;
+            if along < 5 || along >= len - 5 || side.border(self.exterior(side)) != side.border(r) {
+                continue;
+            }
+            return Some(Edge {
+                side,
+                height: (along as f64 * 65535. / (len - 1) as f64).round() as u16,
+            });
         }
-        if match side {
-            Side::Left => p.x > r.x || r.x != outer.x,
-            Side::Right => p.x < r.x + r.w - 1 || r.x + r.w != outer.x + outer.w,
-        } {
-            return None;
-        }
-        Some(Edge {
-            side,
-            height: ((p.y - r.y) as f64 * 65535. / (r.h - 1) as f64).round() as u16,
-        })
+        None
     }
 }
 
@@ -138,6 +177,12 @@ pub enum Input {
     Move(i16, i16),
     Press(Held, bool),
     Scroll(i16, i16),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Vertical {
+    entry: Option<Edge>,
+    exits: [bool; 2],
+    resistance: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Msg {
@@ -158,6 +203,10 @@ pub enum Msg {
         // Older versions ignore the field and omit it on their own offers.
         #[serde(default)]
         push_edges: Option<[bool; 2]>,
+        // Keep the old edge field horizontal. A pre-0.1.8 receiver
+        // treats vertical arrival as manual entry at screen centre.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vertical: Option<Vertical>,
     },
     Ready(u64),
     ReadyWithHandoff(u64),
@@ -193,6 +242,7 @@ pub enum Role {
 pub struct Route {
     pub me: Id,
     pub row: Vec<Id>,
+    pub cells: Vec<Cell>,
     pub auto: bool,
     pub edge_resistance: bool,
     pub keyboard: bool,
@@ -204,12 +254,24 @@ impl Route {
     }
     fn adjacent(&self, from: Id, side: Side) -> Option<Id> {
         let i = self.row.iter().position(|p| *p == from)?;
+        let cell = |i: usize| self.cells.get(i).copied().unwrap_or(Cell(i as i8, 0));
+        let Cell(x, y) = cell(i);
         self.row
-            .get(match side {
-                Side::Left => i.checked_sub(1)?,
-                Side::Right => i + 1,
+            .iter()
+            .enumerate()
+            .filter_map(|(j, id)| {
+                let Cell(u, v) = cell(j);
+                let d = match side {
+                    Side::Left if v == y => x - u,
+                    Side::Right if v == y => u - x,
+                    Side::Top if u == x => y - v,
+                    Side::Bottom if u == x => v - y,
+                    _ => 0,
+                };
+                (d > 0).then_some((d, *id))
             })
-            .copied()
+            .min_by_key(|p| p.0)
+            .map(|p| p.1)
     }
 }
 const DOUBLE: Duration = Duration::from_millis(400);
@@ -242,8 +304,13 @@ struct Pressure {
 }
 impl Pressure {
     fn matches(&self, point: Point, now: Instant) -> bool {
-        self.cue.point.x == point.x
-            && self.cue.point.y.abs_diff(point.y) <= PUSH_DRIFT
+        self.cue.side.normal(self.cue.point) == self.cue.side.normal(point)
+            && self
+                .cue
+                .side
+                .along(self.cue.point)
+                .abs_diff(self.cue.side.along(point))
+                <= PUSH_DRIFT
             && now.saturating_duration_since(self.last) < PUSH_IDLE
     }
 }
@@ -260,8 +327,9 @@ pub struct Engine {
     pub cue: Option<Cue>,
     // Visual sampling only. Count relative travel even after the OS clamps
     // the absolute position. No velocity or animation state on the wire.
-    wave_travel: u64,
-    wave_y: i32,
+    wave_travel: [u64; 2],
+    wave_point: Point,
+    vertical: Option<Vertical>,
     pressure: Option<Pressure>,
     push_edges: [bool; 2],
     legacy_dx: i16,
@@ -303,8 +371,9 @@ impl Engine {
         let now = Instant::now();
         Self {
             cue: None,
-            wave_travel: 0,
-            wave_y: 0,
+            wave_travel: [0; 2],
+            wave_point: Point::default(),
+            vertical: None,
             pressure: None,
             push_edges: [false; 2],
             legacy_dx: 0,
@@ -372,12 +441,17 @@ impl Engine {
             .as_ref()
             .map(|p| (p.cue, p.distance as f32 / PUSH_DISTANCE as f32))
     }
-    pub fn wave_sample(&self) -> (u64, i32) {
-        (self.wave_travel, self.wave_y)
+    pub fn wave_sample(&self, side: Side) -> (u64, i32) {
+        (
+            self.wave_travel[side.vertical() as usize],
+            side.along(self.wave_point),
+        )
     }
-    fn sample_motion(&mut self, dx: i32, y: i32) {
-        self.wave_travel = self.wave_travel.wrapping_add(u64::from(dx.unsigned_abs()));
-        self.wave_y = y;
+    fn sample_motion(&mut self, delta: Point, point: Point) {
+        for (sum, d) in self.wave_travel.iter_mut().zip([delta.x, delta.y]) {
+            *sum = sum.wrapping_add(u64::from(d.unsigned_abs()))
+        }
+        self.wave_point = point;
     }
     pub fn cancel_pressure(&mut self) {
         self.pressure = None;
@@ -394,33 +468,35 @@ impl Engine {
             && route.row.contains(&route.me)
     }
     #[cfg(any(windows, test))]
-    pub fn raw_edge_sample(&self, route: &Route, point: Point, dx: i32) -> bool {
-        dx != 0
+    pub fn raw_motion(&self, route: &Route, point: Point, delta: Point) -> bool {
+        delta != Point::default()
             && self.needs_edge_motion(route)
             && (self.pressure.is_some()
                 || self
                     .screens
-                    .edge(point, dx)
+                    .edge(point, delta)
                     .is_some_and(|edge| route.adjacent(route.me, edge.side).is_some()))
     }
     #[cfg(any(windows, test))]
-    pub fn hook_dx(&self, route: &Route, p: Point, previous: Point, raw: bool) -> i32 {
+    pub fn hook_motion(&self, route: &Route, p: Point, previous: Point, raw: bool) -> Point {
+        let delta = Point {
+            x: p.x - previous.x,
+            y: p.y - previous.y,
+        };
         if self.active() || self.hidden() {
-            return p.x - previous.x;
+            return delta;
         }
-        // A hook can begin the wave even if both coordinates are already
-        // clamped. The first sample contributes zero travel. Once armed,
-        // only the relative path can add pressure at the same edge.
         if raw && self.pressure.is_some() {
-            return 0;
+            return Point::default();
         }
         if p == previous && self.pressure.is_none() && route.edge_resistance {
-            return [-1, 1]
+            return [(-1, 0), (1, 0), (0, -1), (0, 1)]
                 .into_iter()
-                .find(|&dx| self.raw_edge_sample(route, p, dx))
-                .unwrap_or(0);
+                .map(|(x, y)| Point { x, y })
+                .find(|&d| self.raw_motion(route, p, d))
+                .unwrap_or_default();
         }
-        p.x - previous.x
+        delta
     }
     fn push(&mut self, peer: Id, point: Point, side: Side, dx: i32, now: Instant) -> bool {
         if let Some(p) = &mut self.pressure {
@@ -447,15 +523,13 @@ impl Engine {
         });
         false
     }
-    fn off_edge(&mut self, point: Point, dx: i32, now: Instant) {
-        // Small vertical jitter while pushing doesn't add or renew pressure.
-        if dx != 0
-            || !self.pressure.as_ref().is_some_and(|p| {
-                let outward = if p.cue.side == Side::Right { 1 } else { -1 };
-                p.matches(point, now) && self.screens.edge(point, outward).is_some()
-            })
+    fn off_edge(&mut self, point: Point, delta: Point, now: Instant) {
+        if self
+            .pressure
+            .as_ref()
+            .is_some_and(|p| p.cue.side.normal(delta) != 0 || !p.matches(point, now))
         {
-            self.cancel_pressure();
+            self.cancel_pressure()
         }
     }
     fn reveal_cursor(&mut self) -> bool {
@@ -546,12 +620,12 @@ impl Engine {
     fn arrival(&mut self, edge: Edge) {
         let r = self.screens.exterior(edge.side);
         let mut point = self.screens.arrive(Some(edge));
-        point.x = if edge.side == Side::Left {
-            r.x
+        if edge.side.vertical() {
+            point.y = edge.side.border(r)
         } else {
-            r.x + r.w - 1
-        };
-        self.wave_y = point.y;
+            point.x = edge.side.border(r)
+        }
+        self.wave_point = point;
         self.cue = Some(Cue {
             point,
             side: edge.side,
@@ -598,13 +672,17 @@ impl Engine {
         self.exclusive &= self.departed.is_some() || self.owner_peer.is_some();
         self.blocked_until = now + SETTLE;
     }
-    fn anchor(&self) -> Point {
+    fn anchor(&self, vertical: bool) -> Point {
         // Allow relative motion in both directions even at a clamped
         // Windows edge. Keep the anchor near the exit at its actual height.
         let s = self.screens.nearest(self.home);
         let margin = 32.min((s.w - 1) / 2);
         let mut p = s.near(self.home);
         p.x = p.x.clamp(s.x + margin, s.x + s.w - 1 - margin);
+        if vertical {
+            let margin = 32.min((s.h - 1) / 2);
+            p.y = p.y.clamp(s.y + margin, s.y + s.h - 1 - margin);
+        }
         p
     }
     pub fn start(&mut self, route: &Route, id: Id, edge: Option<Edge>, home: Point, now: Instant) {
@@ -619,7 +697,8 @@ impl Engine {
         self.home = home;
         if let Some(entry) = edge {
             self.leaving = Some(Departure::Edge(entry.side.other()));
-            self.out.push(Effect::Park(self.anchor()));
+            self.out
+                .push(Effect::Park(self.anchor(entry.side.vertical())));
         }
         self.offer(route, id, edge, now);
     }
@@ -633,7 +712,13 @@ impl Engine {
         self.auto = route.auto;
         self.send(Msg::Enter {
             epoch: self.epoch,
-            edge,
+            edge: edge.filter(|e| !e.side.vertical()),
+            vertical: Some(Vertical {
+                entry: edge.filter(|e| e.side.vertical()),
+                exits: [Side::Top, Side::Bottom]
+                    .map(|s| route.auto && route.adjacent(id, s).is_some()),
+                resistance: route.edge_resistance,
+            }),
             keyboard: self.keys,
             auto: self.auto,
             handoff: true,
@@ -715,7 +800,18 @@ impl Engine {
         }
         true
     }
+    #[cfg(test)]
     pub fn local_move(&mut self, route: &Route, p: Point, dx: i32, drag: bool, now: Instant) {
+        self.local_motion(route, p, Point { x: dx, y: 0 }, drag, now)
+    }
+    pub fn local_motion(
+        &mut self,
+        route: &Route,
+        p: Point,
+        mut delta: Point,
+        drag: bool,
+        now: Instant,
+    ) {
         if self.local_pointer(true, now) {
             if !self.hidden() {
                 self.last_local = Some(p);
@@ -729,28 +825,33 @@ impl Engine {
         // A proposed hook location may overshoot the desktop. Always use
         // the same physical edge as the clipped cursor in a raw mouse event.
         let p = self.screens.nearest(p).near(p);
-        self.sample_motion(dx, p.y);
+        self.sample_motion(delta, p);
         self.last_motion = Some(now);
         let last = self.last_local.replace(p);
         if !route.auto || drag || now < self.blocked_until {
             self.cancel_pressure();
             return;
         }
-        let dx = if dx != 0 {
-            dx
-        } else {
-            last.map(|l| p.x - l.x).unwrap_or(0)
-        };
-        if let Some(edge) = self.screens.edge(p, dx) {
+        if let Some(last) = last {
+            if delta.x == 0 {
+                delta.x = p.x - last.x
+            }
+            if delta.y == 0 {
+                delta.y = p.y - last.y
+            }
+        }
+        if let Some(edge) = self.screens.edge(p, delta) {
             if let Some(next) = route.adjacent(route.me, edge.side) {
-                if route.edge_resistance && !self.push(next, p, edge.side, dx, now) {
+                if route.edge_resistance
+                    && !self.push(next, p, edge.side, edge.side.normal(delta), now)
+                {
                     return;
                 }
                 self.start(route, next, Some(edge.across()), p, now);
                 return;
             }
         }
-        self.off_edge(p, dx, now);
+        self.off_edge(p, delta, now);
     }
     pub fn forward(&mut self, input: Input) -> bool {
         if !self.sending() {
@@ -846,6 +947,7 @@ impl Engine {
             handoff,
             exclusive,
             push_edges,
+            vertical,
         } = m
         {
             if !available
@@ -858,6 +960,8 @@ impl Engine {
             }
             self.end_idle(Some(id));
             self.cancel_pressure();
+            self.vertical = vertical;
+            let edge = edge.or_else(|| vertical?.entry.filter(|e| e.side.vertical()));
             self.push_edges = push_edges.unwrap_or_else(|| r.push_edges(r.me));
             self.role = Role::Receiver;
             self.epoch = epoch;
@@ -910,7 +1014,7 @@ impl Engine {
                         })
                     }
                     Some(Departure::Transit) => (),
-                    None => self.out.push(Effect::Park(self.anchor())),
+                    None => self.out.push(Effect::Park(self.anchor(false))),
                 }
             }
             Msg::Handoff(e) if self.handoff && e == self.epoch => {
@@ -1020,9 +1124,16 @@ impl Engine {
                     y: self.cursor.y + dy as i32,
                 };
                 let q = self.screens.nearest(p).near(p);
-                self.sample_motion(i32::from(dx), q.y);
+                let delta = Point {
+                    x: dx as i32,
+                    y: dy as i32,
+                };
+                self.sample_motion(delta, q);
                 self.cursor = q;
-                if self.boundary.is_some_and(|(cue, _)| cue.point.x != q.x) {
+                if self
+                    .boundary
+                    .is_some_and(|(cue, _)| cue.side.normal(cue.point) != cue.side.normal(q))
+                {
                     self.boundary = None;
                 }
                 // Process every delta, including reversals at clamped edges.
@@ -1033,10 +1144,20 @@ impl Engine {
                     self.out.push(Effect::Move(q));
                 }
                 if self.held.is_empty() && self.auto {
-                    if let Some(edge) = self.screens.edge(q, dx as i32) {
-                        if self.push_edges[usize::from(edge.side == Side::Right)]
-                            && !self.push(id, q, edge.side, dx as i32, now)
-                        {
+                    if let Some(edge) = self.screens.edge(q, delta) {
+                        let resist = if edge.side.vertical() {
+                            let Some(v) = self
+                                .vertical
+                                .filter(|v| v.exits[usize::from(edge.side == Side::Bottom)])
+                            else {
+                                self.cancel_pressure();
+                                return;
+                            };
+                            v.resistance
+                        } else {
+                            self.push_edges[usize::from(edge.side == Side::Right)]
+                        };
+                        if resist && !self.push(id, q, edge.side, edge.side.normal(delta), now) {
                             return;
                         }
                         self.boundary = Some((
@@ -1049,7 +1170,7 @@ impl Engine {
                         ));
                         self.send(Msg::Boundary(self.epoch, edge));
                     } else {
-                        self.off_edge(q, dx as i32, now);
+                        self.off_edge(q, delta, now);
                     }
                 }
             }

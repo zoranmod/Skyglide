@@ -60,7 +60,11 @@ impl Animation {
             if let Some(a) = current.filter(|a| a.pressure.is_some() && a.cue.side == cue.side) {
                 motion = a.motion;
                 // The release surface is centered on the final contact.
-                motion.offset = (motion.offset + a.cue.point.y.saturating_sub(cue.point.y) as f32)
+                motion.offset = (motion.offset
+                    + cue
+                        .side
+                        .along(a.cue.point)
+                        .saturating_sub(cue.side.along(cue.point)) as f32)
                     .clamp(-24., 24.);
             }
         }
@@ -69,7 +73,7 @@ impl Animation {
             cue,
             pressure,
             motion,
-            travel: engine.wave_sample().0,
+            travel: engine.wave_sample(cue.side).0,
             start: now,
             clock: now,
         })
@@ -79,10 +83,10 @@ impl Animation {
         let dt = now.duration_since(self.clock).as_secs_f32();
         let elapsed = now.duration_since(self.start).as_secs_f32();
         self.clock = now;
-        let (travel, y) = engine.wave_sample();
+        let (travel, y) = engine.wave_sample(self.cue.side);
         if self.pressure.is_some() || self.cue.arriving {
             let delta = travel.wrapping_sub(self.travel) as f32;
-            let dy = y.saturating_sub(self.cue.point.y) as f32;
+            let dy = y.saturating_sub(self.cue.side.along(self.cue.point)) as f32;
             self.motion.step(dt, delta, dy);
             self.travel = travel;
         }
@@ -111,15 +115,30 @@ pub struct Ripple {
 }
 impl Ripple {
     pub fn new(cue: Cue, scale: f32) -> Self {
+        let (w, h) = if cue.side.vertical() {
+            (HEIGHT, WIDTH)
+        } else {
+            (WIDTH, HEIGHT)
+        };
         Self {
             cue,
-            w: (WIDTH as f32 * scale).round() as i32,
-            h: (HEIGHT as f32 * scale).round() as i32,
+            w: (w as f32 * scale).round() as i32,
+            h: (h as f32 * scale).round() as i32,
         }
     }
     /// Screen coordinates. Windows uses physical pixels and AppKit uses points.
     pub fn origin(self, w: i32, h: i32) -> (i32, i32) {
         let p = self.cue.point;
+        if self.cue.side.vertical() {
+            return (
+                p.x - w / 2,
+                if self.cue.side == Side::Bottom {
+                    p.y + 1 - h
+                } else {
+                    p.y
+                },
+            );
+        }
         (
             if self.cue.side == Side::Right {
                 p.x + 1 - w
@@ -184,12 +203,18 @@ impl Ripple {
     ) {
         let offset = motion.offset * (1. - travel);
         let gain = 1.24 + 0.30 * motion.energy;
-        let step = WIDTH as f32 / self.w as f32;
-        let w = self.w as usize;
-        let right = self.cue.side == Side::Right;
+        let vertical = self.cue.side.vertical();
+        let (w, h) = if vertical {
+            (self.h, self.w)
+        } else {
+            (self.w, self.h)
+        };
+        let step = WIDTH as f32 / w as f32;
+        let w = w as usize;
+        let right = matches!(self.cue.side, Side::Right | Side::Bottom);
         buf.fill(0);
-        for (j, row) in buf.chunks_exact_mut(w * 4).enumerate() {
-            let y = (j as f32 + 0.5 - self.h as f32 * 0.5) * step - offset;
+        for j in 0..h as usize {
+            let y = (j as f32 + 0.5 - h as f32 * 0.5) * step - offset;
             let d = y.abs() / radius;
             if d >= 1. {
                 continue;
@@ -218,8 +243,13 @@ impl Ripple {
                 let blue = 255. * alpha.min(1.);
                 let green = blue * (0.65 - 0.38 * hue);
                 let red = blue * (0.08 + 0.40 * hue);
-                let pos = if right { w - 1 - i } else { i } * 4;
-                row[pos..pos + 4].copy_from_slice(&[
+                let k = if right { w - 1 - i } else { i };
+                let pos = if vertical {
+                    k * h as usize + j
+                } else {
+                    j * w + k
+                } * 4;
+                buf[pos..pos + 4].copy_from_slice(&[
                     blue as u8,
                     (green + (blue - green) * light) as u8,
                     (red + (blue - red) * light) as u8,
@@ -377,6 +407,44 @@ mod tests {
                 buf.len(),
                 start.elapsed().as_secs_f64() * 1000. / 1200.
             );
+        }
+    }
+
+    #[test]
+    fn vertical_wave_is_an_exact_transpose() {
+        for scale in [1., 1.25, 2.] {
+            for (old, new) in [(Side::Left, Side::Top), (Side::Right, Side::Bottom)] {
+                let make = |side| {
+                    Ripple::new(
+                        Cue {
+                            point: Point { x: -500, y: 400 },
+                            side,
+                            arriving: true,
+                        },
+                        scale,
+                    )
+                };
+                let (a, b) = (make(old), make(new));
+                assert_eq!((a.w, a.h), (b.h, b.w));
+                assert_eq!(
+                    b.origin(b.w, b.h),
+                    (
+                        -500 - b.w / 2,
+                        if new == Side::Top { 400 } else { 401 - b.h }
+                    )
+                );
+                let mut x = vec![0; (a.w * a.h * 4) as usize];
+                let mut y = x.clone();
+                a.release(&mut x, 0.035, Motion::default());
+                b.release(&mut y, 0.035, Motion::default());
+                for i in 0..a.w {
+                    for j in 0..a.h {
+                        let u = ((j * a.w + i) * 4) as usize;
+                        let v = ((i * b.w + j) * 4) as usize;
+                        assert_eq!(&x[u..u + 4], &y[v..v + 4]);
+                    }
+                }
+            }
         }
     }
 }

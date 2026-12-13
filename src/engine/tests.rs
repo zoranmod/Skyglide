@@ -6,6 +6,7 @@ fn route(me: Id) -> Route {
     Route {
         me,
         row: vec![A, B, C],
+        cells: Vec::new(),
         auto: true,
         edge_resistance: false,
         keyboard: true,
@@ -39,7 +40,7 @@ fn clipped_pointer_does_not_require_a_prior_hook_sample_to_enable_raw_input() {
     pc.local_move(&r, Point { x: 10, ..edge }, -3, false, at);
     assert!(pc.needs_edge_motion(&r));
     for step in 0..=20 {
-        if pc.raw_edge_sample(&r, edge, -8) {
+        if pc.raw_motion(&r, edge, Point { x: -8, y: 0 }) {
             pc.local_move(&r, edge, -8, false, at + Duration::from_millis(step * 10));
         }
     }
@@ -71,9 +72,9 @@ fn hook_overshoot_and_clipped_raw_samples_share_one_edge() {
         let at = t + Duration::from_millis(i * 10);
         let p = Point { x: 0, y: 370 };
         let proposed = Point { x: -4, ..p };
-        let delta = pc.hook_dx(&r, proposed, p, true);
+        let delta = pc.hook_motion(&r, proposed, p, true).x;
         pc.local_move(&r, proposed, delta, false, at);
-        if pc.raw_edge_sample(&r, p, -5) {
+        if pc.raw_motion(&r, p, Point { x: -5, y: 0 }) {
             pc.local_move(&r, p, -5, false, at);
         }
     }
@@ -90,7 +91,7 @@ fn identical_hook_coordinates_start_a_wave_but_only_new_relative_motion_can_cros
     let edge = Point { x: 0, y: 720 };
     let t = Instant::now();
     for i in 0..=20 {
-        let dx = pc.hook_dx(&r, edge, edge, true);
+        let dx = pc.hook_motion(&r, edge, edge, true).x;
         pc.local_move(&r, edge, dx, false, t + Duration::from_millis(i * 10));
         let (cue, fraction) = pc.pressure().unwrap();
         assert_eq!(cue.side, Side::Left);
@@ -100,10 +101,10 @@ fn identical_hook_coordinates_start_a_wave_but_only_new_relative_motion_can_cros
     for i in 1..=8 {
         let t = t + Duration::from_millis(200 + i * 10);
         let proposed = Point { x: -45, ..edge };
-        let dx = pc.hook_dx(&r, proposed, edge, true);
+        let dx = pc.hook_motion(&r, proposed, edge, true).x;
         pc.local_move(&r, proposed, dx, false, t);
         assert!(pc.out.is_empty());
-        assert!(pc.raw_edge_sample(&r, edge, -10));
+        assert!(pc.raw_motion(&r, edge, Point { x: -10, y: 0 }));
         pc.local_move(&r, edge, -10, false, t);
     }
     assert!(pc.hidden() && pc.peer == Some(A));
@@ -123,27 +124,27 @@ fn raw_motion_stays_local_until_an_eligible_edge_and_cannot_echo() {
         (0, 0, -4),
         (1599, 370, 12),
     ] {
-        assert!(!pc.raw_edge_sample(&r, Point { x, y }, dx));
+        assert!(!pc.raw_motion(&r, Point { x, y }, Point { x: dx, y: 0 }));
     }
     r.auto = false;
-    assert!(!pc.raw_edge_sample(&r, edge, -10));
+    assert!(!pc.raw_motion(&r, edge, Point { x: -10, y: 0 }));
     r.auto = true;
     r.row.remove(0);
-    assert!(!pc.raw_edge_sample(&r, edge, -10));
+    assert!(!pc.raw_motion(&r, edge, Point { x: -10, y: 0 }));
     r.row.insert(0, A);
     let t = Instant::now();
     pc.local_move(&r, edge, -10, true, t);
     assert!(pc.out.is_empty() && pc.pressure().is_none());
     r.edge_resistance = false;
-    assert!(pc.raw_edge_sample(&r, edge, -10));
+    assert!(pc.raw_motion(&r, edge, Point { x: -10, y: 0 }));
     pc.local_move(&r, edge, -10, false, t);
     assert_eq!(pc.role, Role::Waiting);
     pc.network(&r, A, Msg::ReadyExclusive(1), t, true);
-    assert!(!pc.raw_edge_sample(&r, edge, -10));
+    assert!(!pc.raw_motion(&r, edge, Point { x: -10, y: 0 }));
     pc.network(&r, A, Msg::Handoff(1), t, true);
-    assert!(pc.hidden() && !pc.raw_edge_sample(&r, edge, -10));
+    assert!(pc.hidden() && !pc.raw_motion(&r, edge, Point { x: -10, y: 0 }));
     let (_, receiving, _) = pair(true);
-    assert!(!receiving.raw_edge_sample(&r, edge, -10));
+    assert!(!receiving.raw_motion(&r, edge, Point { x: -10, y: 0 }));
 }
 
 #[test]
@@ -365,7 +366,7 @@ fn queued_hover_uses_the_last_position_but_keeps_every_drag_sample() {
     }
     assert!(receiver.pending_hover());
     assert_eq!(receiver.out, [Effect::Move(Point { x: 928, y: 386 })]);
-    assert_eq!(receiver.wave_sample(), (128, 386));
+    assert_eq!(receiver.wave_sample(Side::Right), (128, 386));
     let button = Held::Button(0);
     receiver.accept(A, Input::Press(button, true), t);
     assert!(!receiver.pending_hover());
@@ -652,6 +653,7 @@ fn stale_and_foreign_messages_are_ignored() {
             handoff: true,
             exclusive: false,
             push_edges: None,
+            vertical: None,
         },
         t,
         true,
@@ -813,6 +815,7 @@ fn cannot_enter_when_panel_is_open() {
             handoff: true,
             exclusive: false,
             push_edges: None,
+            vertical: None,
         },
         Instant::now(),
         false,
@@ -1041,4 +1044,134 @@ fn legacy_peers_only_receive_legacy_replies() {
     assert_eq!(b.out.pop(), Some(Effect::Send(A, Msg::Ready(2))));
     b.local_move(&route(B), Point { x: 804, y: 450 }, 4, false, t);
     assert_eq!(b.out.pop(), Some(Effect::Send(A, Msg::Stop(2))));
+}
+#[test]
+fn vertical_roundtrips_resist_and_keep_relative_x_with_opposite_receiver_layout() {
+    for dir in [-1, 1] {
+        let (mut a, mut b) = (new(), new());
+        b.screens = Screens(vec![Screen {
+            x: -2300,
+            y: -900,
+            w: 2300,
+            h: 1080,
+        }]);
+        let mut r = resistant(A);
+        r.cells = vec![Cell(1, 0), Cell(1, dir), Cell(0, 0)];
+        let other = route(B);
+        let mut t = Instant::now();
+        for epoch in 1..=40 {
+            let x = 50 + (epoch as i32 * 223 % 1500);
+            let dir = i32::from(dir);
+            let y = if dir < 0 { 0 } else { 899 };
+            let p = Point { x, y };
+            let d = Point { x: 0, y: dir * 90 };
+            assert!(a.raw_motion(&r, p, d));
+            let first = a.hook_motion(&r, p, p, true);
+            assert_eq!(first, Point { x: 0, y: dir });
+            a.local_motion(&r, p, first, false, t);
+            assert_eq!(a.pressure().unwrap().1, 0.);
+            t += Duration::from_millis(200);
+            a.local_motion(&r, p, d, false, t);
+            let enter = sent(&mut a, B);
+            assert_eq!(a.out, [Effect::Park(Point { x, y: y - dir * 32 })]);
+            let wire = serde_json::to_vec(&enter).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&wire).unwrap()["Enter"]["edge"],
+                serde_json::Value::Null
+            );
+            b.network(&other, A, serde_json::from_slice(&wire).unwrap(), t, true);
+            assert_eq!(b.cursor.y, if dir < 0 { 175 } else { -896 });
+            assert!((b.cursor.x + 2300 - (x * 2299 + 799) / 1599).abs() <= 1);
+            a.network(&r, B, sent(&mut b, A), t, true);
+            assert!(a.hidden() && !b.hidden() && a.sending());
+            assert_eq!(
+                a.cue.unwrap().side,
+                if dir < 0 { Side::Top } else { Side::Bottom }
+            );
+            a.out.clear();
+            b.out.clear();
+            b.network(
+                &other,
+                A,
+                Msg::Input(epoch, Input::Move(0, -12 * dir as i16)),
+                t,
+                true,
+            );
+            assert!(b.pressure().is_some());
+            t += Duration::from_millis(200);
+            b.network(
+                &other,
+                A,
+                Msg::Input(epoch, Input::Move(0, -90 * dir as i16)),
+                t,
+                true,
+            );
+            a.network(&r, B, sent(&mut b, A), t, true);
+            b.network(&other, A, sent(&mut a, B), t, true);
+            a.network(&r, B, sent(&mut b, A), t, true);
+            assert_eq!(
+                a.out,
+                [Effect::Warp(Point { x, y: y - dir * 4 }), Effect::Unpark]
+            );
+            assert!(!a.hidden() && b.hidden());
+            a.out.clear();
+            b.out.clear();
+            t += DOUBLE;
+        }
+    }
+}
+#[test]
+fn four_neighbours_and_offline_gaps_never_choose_diagonals() {
+    let d = [4; 32];
+    let e = [5; 32];
+    let mut r = route(B);
+    r.row = vec![A, B, C, d, e];
+    r.cells = vec![Cell(0, 0), Cell(1, 0), Cell(2, 0), Cell(1, -1), Cell(1, 1)];
+    for (side, peer) in [
+        (Side::Top, d),
+        (Side::Bottom, e),
+        (Side::Left, A),
+        (Side::Right, C),
+    ] {
+        assert_eq!(r.adjacent(B, side), Some(peer));
+        assert_eq!(r.adjacent(peer, side.other()), Some(B));
+    }
+    assert_eq!(r.adjacent(A, Side::Top), None);
+    r.row.remove(1);
+    r.cells.remove(1);
+    assert_eq!(r.adjacent(A, Side::Right), Some(C));
+    assert_eq!(r.adjacent(e, Side::Top), Some(d));
+}
+#[test]
+fn no_vertical_exit_across_local_monitors_corners_drag_or_legacy_sender() {
+    let mut a = new();
+    let mut r = route(A);
+    r.cells = vec![Cell(0, 0), Cell(0, -1), Cell(0, 1)];
+    a.screens.0.push(Screen {
+        x: 0,
+        y: -800,
+        w: 1200,
+        h: 800,
+    });
+    for (x, y, drag) in [(300, 0, false), (3, -800, false), (150, -800, true)] {
+        a.local_motion(
+            &r,
+            Point { x, y },
+            Point { x: 0, y: -8 },
+            drag,
+            Instant::now(),
+        );
+        assert!(a.out.is_empty());
+    }
+    let old:Msg=serde_json::from_str(r#"{"Enter":{"epoch":1,"edge":null,"auto":true,"keyboard":false,"handoff":true,"exclusive":true,"push_edges":[false,false]}}"#).unwrap();
+    a.network(&r, B, old, Instant::now(), true);
+    a.out.clear();
+    a.network(
+        &r,
+        B,
+        Msg::Input(1, Input::Move(0, -1500)),
+        Instant::now(),
+        true,
+    );
+    assert!(matches!(a.out[..], [Effect::Move(_)]));
 }
