@@ -294,12 +294,9 @@ impl Fly {
         let (x, y) = place(self.anchor, &self.work, w, h, self.panel.scale);
         self.panel.paint(self.layer.bytes(), self.bd.as_ref());
         let t = self.panel.progress();
-        self.layer.present(
-            hwnd,
-            x,
-            y + ((1. - t) * 8. * self.panel.scale).round() as i32,
-            (t * 255.) as u8,
-        );
+        let y = y + ((1. - t) * 8. * self.panel.scale).round() as i32;
+        self.layer.clip_to_work_area(x, y, &self.work);
+        self.layer.present(hwnd, x, y, (t * 255.) as u8);
         unsafe {
             if self.panel.animating() {
                 SetTimer(hwnd, FRAME, 15, None);

@@ -55,6 +55,34 @@ impl Layer {
         unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h * 4) as usize) }
     }
 
+    /// Pixels of the soft shadow outside the desktop work area must have
+    /// zero alpha. Otherwise Windows delivers tray clicks to our popup.
+    pub fn clip_to_work_area(
+        &mut self,
+        x: i32,
+        y: i32,
+        work: &windows_sys::Win32::Foundation::RECT,
+    ) {
+        let left = (work.left - x).clamp(0, self.w) as usize * 4;
+        let right = (work.right - x).clamp(0, self.w) as usize * 4;
+        let top = (work.top - y).clamp(0, self.h) as usize;
+        let bottom = (work.bottom - y).clamp(0, self.h) as usize;
+        let stride = self.w as usize * 4;
+        let pixels = self.bytes();
+        if top >= bottom || left >= right {
+            pixels.fill(0);
+            return;
+        }
+        pixels[..top * stride].fill(0);
+        pixels[bottom * stride..].fill(0);
+        if left > 0 || right < stride {
+            for row in pixels[top * stride..bottom * stride].chunks_exact_mut(stride) {
+                row[..left].fill(0);
+                row[right..].fill(0);
+            }
+        }
+    }
+
     /// Shows the surface as the window's content, with the window at (x, y) on the screen.
     /// `alpha` fades the whole surface (255 = as drawn).
     pub fn present(&self, hwnd: HWND, x: i32, y: i32, alpha: u8) {
@@ -132,5 +160,27 @@ impl Layer {
             w - 2 * m,
             h - 2 * m,
         )
+    }
+}
+
+#[test]
+fn shadow_does_not_block_taskbar_on_any_edge() {
+    use windows_sys::Win32::Foundation::RECT;
+    let mut layer = Layer::new(72, 84).unwrap();
+    let work = RECT {
+        left: -1920,
+        top: 20,
+        right: 0,
+        bottom: 1032,
+    };
+    for (x, y) in [(-1931, 16), (-50, 980), (-1200, 50), (0, 980), (-80, 1032)] {
+        layer.bytes().fill(255);
+        layer.clip_to_work_area(x, y, &work);
+        for (i, px) in layer.bytes().chunks_exact(4).enumerate() {
+            let (sx, sy) = (x + i as i32 % 72, y + i as i32 / 72);
+            let inside =
+                (work.left..work.right).contains(&sx) && (work.top..work.bottom).contains(&sy);
+            assert_eq!(px, if inside { &[255; 4] } else { &[0; 4] });
+        }
     }
 }
