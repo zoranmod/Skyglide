@@ -4,6 +4,7 @@ pub mod login;
 #[cfg(test)]
 mod smoke;
 pub mod text;
+mod tray_toggle;
 use crate::{
     app::{Action, App, Command, InputStatus},
     config::Settings,
@@ -92,7 +93,7 @@ struct Host {
     hooks: Option<input::Hooks>,
     fly: Option<Fly>,
     pulse: Option<Pulse>,
-    lost: Option<Instant>,
+    toggle: tray_toggle::TrayToggle,
     restart: u32,
     tip: String,
     tray_retry: Option<Instant>,
@@ -457,6 +458,7 @@ impl Host {
             self.close();
             return;
         }
+        self.toggle = Default::default();
         self.app.show();
         if let Some(mut f) = Fly::new(&self.app, anchor) {
             f.render(self.hwnd);
@@ -534,13 +536,20 @@ impl Host {
                     f.render(self.hwnd)
                 }
             }
+            TRAY if matches!(
+                l as u32,
+                WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK
+            ) =>
+            {
+                self.toggle.press(self.fly.is_some());
+            }
             TRAY if matches!(l as u32, WM_LBUTTONUP | WM_RBUTTONUP) => {
-                if self
-                    .lost
-                    .take()
-                    .is_none_or(|t| t.elapsed() > Duration::from_millis(280))
-                {
-                    self.open(true)
+                if self.toggle.should_hide(self.fly.is_some()) {
+                    if self.fly.is_some() {
+                        self.close();
+                    }
+                } else {
+                    self.open(true);
                 }
             }
             OPEN => {
@@ -708,7 +717,7 @@ impl Host {
                 PostMessageW(self.hwnd, LOST, 0, 0);
             }
             LOST if self.fly.is_some() && GetForegroundWindow() != self.hwnd => {
-                self.lost = Some(Instant::now());
+                self.toggle.focus_lost(self.hwnd);
                 self.close()
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
@@ -778,7 +787,7 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             fly: None,
             pulse: None,
             hooks: None,
-            lost: None,
+            toggle: Default::default(),
             restart: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             tip: String::new(),
             tray_retry: None,

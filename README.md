@@ -4,7 +4,7 @@
 
 Move your mouse past the edge of one computer and keep working on another. SkyGlide lives in the Windows system tray or macOS menu bar. It runs on your local network, with optional keyboard sharing and no account or cloud relay.
 
-**[Download the 0.1.10 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.10)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
+**[Download the 0.1.11 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.11)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
 
 ### A layout that fits your desk
 
@@ -43,8 +43,8 @@ I've tested SkyGlide on the two computers I have. I'd love help testing larger s
 
 Quit any running copy before using a standalone installer. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.10** and **Install 0.1.10 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.10/SkyGlide-0.1.10-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
-- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.10/SkyGlide-0.1.10-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
+- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.11** and **Install 0.1.11 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.11/SkyGlide-0.1.11-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.11/SkyGlide-0.1.11-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
 The in-app updater verifies an Ed25519 signature for each platform. The Windows preview has no Authenticode publisher certificate. The public Mac preview is ad hoc signed, the PKG is unsigned and neither is notarized by Apple. macOS may block the package or request fresh input permissions. Keep system protections enabled. If your Mac uses a locally certificate-signed build, keep the same identity when upgrading. Its updater will reject a replacement with an ad hoc signature.
 
@@ -60,7 +60,7 @@ Pair each additional computer directly with the computers whose mouse you want t
 
 Release on a target to save. Press Esc while dragging or drop outside to cancel. In Settings, select a computer and use ← or → for horizontal movement or Shift + ↑ / ↓ to move above or below. The edge wave respects the system's reduced motion setting.
 
-**Update every computer to 0.1.10 for magnetic layouts and right-click pause on each device.** Vertical switching requires at least 0.1.8 on both computers and the arrival trail requires 0.1.9 or later. A vertical handoff to an older receiver can land in the middle of its screen. Use double Esc to return.
+**On Windows, click the tray icon to open the panel and click it again to hide it.** SkyGlide keeps running. Magnetic layouts and right-click pause require 0.1.10 or later on each device. Vertical switching requires at least 0.1.8 on both computers and the arrival trail requires 0.1.9 or later. A vertical handoff to an older receiver can land in the middle of its screen. Use double Esc to return.
 
 ### Switching between a trackpad and a second mouse
 

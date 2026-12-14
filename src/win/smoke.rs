@@ -103,7 +103,7 @@ fn hidden_window_panel() {
             fly,
             pulse: None,
             hooks: None,
-            lost: None,
+            toggle: Default::default(),
             restart: 0,
             watch: false,
         };
@@ -173,6 +173,10 @@ fn hidden_window_panel() {
         assert_eq!(with_host(|h| h.app.cfg.row[0].mac), Some(true));
         SendMessageW(hwnd, WM_KEYDOWN, VK_LEFT as usize, 0);
         assert_eq!(with_host(|h| h.app.cfg.row[1].mac), Some(true));
+        SendMessageW(hwnd, TRAY, ICON_ID as usize, WM_LBUTTONDOWN as isize);
+        SendMessageW(hwnd, TRAY, ICON_ID as usize, WM_LBUTTONUP as isize);
+        assert_eq!(with_host(|h| h.fly.is_none() && !h.app.open), Some(true));
+        assert_ne!(IsWindow(hwnd), 0);
         assert_eq!(IsWindowVisible(hwnd), 0);
         HOST.with(|v| v.borrow_mut().take());
         DestroyWindow(hwnd);
