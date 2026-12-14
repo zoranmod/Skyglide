@@ -112,7 +112,7 @@ impl Animation {
             clock: now,
         })
     }
-    pub fn frame(&mut self, fx: Ripple, buf: &mut [u8], engine: &Engine) -> bool {
+    pub fn frame(&mut self, fx: &mut Ripple, buf: &mut [u8], engine: &Engine) -> bool {
         let now = Instant::now();
         let dt = now.duration_since(self.clock).as_secs_f32();
         let elapsed = now.duration_since(self.start).as_secs_f32();
@@ -125,7 +125,12 @@ impl Animation {
             } else {
                 let (n, tangent) = engine.wave_push(self.cue.side);
                 self.motion.axis = Axis::new(n, tangent);
-                y.saturating_sub(self.cue.side.along(self.cue.point)) as f32 * fx.pixels_per_coord
+                // Move the existing small surface with the push. Only the
+                // short slide since the last outward sample needs easing.
+                if let Some(point) = engine.pressure_contact(self.cue) {
+                    fx.cue.point = point;
+                }
+                y.saturating_sub(self.cue.side.along(fx.cue.point)) as f32 * fx.pixels_per_coord
                     / fx.scale
             };
             self.motion.step(dt, delta, dy);
@@ -136,7 +141,7 @@ impl Animation {
                 let Some(point) = engine.arrival_path_point(self.cue.point) else {
                     return false;
                 };
-                return self.trail.frame(fx, buf, elapsed, point, self.motion);
+                return self.trail.frame(*fx, buf, elapsed, point, self.motion);
             }
             return fx.release(buf, elapsed, self.motion);
         };

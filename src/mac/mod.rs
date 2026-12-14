@@ -125,8 +125,17 @@ impl Pulse {
         })
     }
     fn frame(&mut self, engine: &crate::engine::Engine) -> bool {
-        if !self.animation.frame(self.fx, &mut self.surface.buf, engine) {
+        let previous = self.fx.cue.point;
+        if !self
+            .animation
+            .frame(&mut self.fx, &mut self.surface.buf, engine)
+        {
             return false;
+        }
+        if previous != self.fx.cue.point {
+            let (w, h) = (self.fx.w / 2, self.fx.h / 2);
+            let (x, y) = self.fx.origin(w, h);
+            self.surface.resize(x as f64, y as f64, w as f64, h as f64);
         }
         self.surface.invalidate(None);
         true

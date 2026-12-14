@@ -72,8 +72,9 @@ fn hook_overshoot_and_clipped_raw_samples_share_one_edge() {
         let at = t + Duration::from_millis(i * 10);
         let p = Point { x: 0, y: 370 };
         let proposed = Point { x: -4, ..p };
-        let delta = pc.hook_motion(&r, proposed, p, true).x;
-        pc.local_move(&r, proposed, delta, false, at);
+        if let Some(delta) = pc.hook_motion(&r, proposed, p, true) {
+            pc.local_motion(&r, proposed, delta, false, at);
+        }
         if pc.raw_motion(&r, p, Point { x: -5, y: 0 }) {
             pc.local_move(&r, p, -5, false, at);
         }
@@ -91,8 +92,9 @@ fn identical_hook_coordinates_start_a_wave_but_only_new_relative_motion_can_cros
     let edge = Point { x: 0, y: 720 };
     let t = Instant::now();
     for i in 0..=20 {
-        let dx = pc.hook_motion(&r, edge, edge, true).x;
-        pc.local_move(&r, edge, dx, false, t + Duration::from_millis(i * 10));
+        if let Some(delta) = pc.hook_motion(&r, edge, edge, true) {
+            pc.local_motion(&r, edge, delta, false, t + Duration::from_millis(i * 10));
+        }
         let (cue, fraction) = pc.pressure().unwrap();
         assert_eq!(cue.side, Side::Left);
         assert_eq!(fraction, 0.);
@@ -101,8 +103,7 @@ fn identical_hook_coordinates_start_a_wave_but_only_new_relative_motion_can_cros
     for i in 1..=8 {
         let t = t + Duration::from_millis(200 + i * 10);
         let proposed = Point { x: -45, ..edge };
-        let dx = pc.hook_motion(&r, proposed, edge, true).x;
-        pc.local_move(&r, proposed, dx, false, t);
+        assert_eq!(pc.hook_motion(&r, proposed, edge, true), None);
         assert!(pc.out.is_empty());
         assert!(pc.raw_motion(&r, edge, Point { x: -10, y: 0 }));
         pc.local_move(&r, edge, -10, false, t);
@@ -1066,7 +1067,7 @@ fn vertical_roundtrips_resist_and_keep_relative_x_with_opposite_receiver_layout(
             let p = Point { x, y };
             let d = Point { x: 0, y: dir * 90 };
             assert!(a.raw_motion(&r, p, d));
-            let first = a.hook_motion(&r, p, p, true);
+            let first = a.hook_motion(&r, p, p, true).unwrap();
             assert_eq!(first, Point { x: 0, y: dir });
             a.local_motion(&r, p, first, false, t);
             assert_eq!(a.pressure().unwrap().1, 0.);
@@ -1253,4 +1254,162 @@ fn diagonal_contact_survives_pressure_ack_and_arrival_inset() {
             );
         }
     }
+}
+
+#[test]
+fn moving_diagonal_crosses_and_returns_at_the_final_contact_on_every_edge() {
+    for (cell, start) in [
+        (Cell(-1, 0), Point { x: 0, y: 450 }),
+        (Cell(1, 0), Point { x: 1599, y: 450 }),
+        (Cell(0, -1), Point { x: 800, y: 0 }),
+        (Cell(0, 1), Point { x: 800, y: 899 }),
+    ] {
+        for tangent in [-18, -6, -2, 2, 6, 18] {
+            let (mut a, mut b) = (new(), new());
+            let mut r = resistant(A);
+            r.cells = vec![Cell(0, 0), cell, Cell(2, 2)];
+            let other = route(B);
+            let vertical = cell.1 != 0;
+            let axes = |n, along| {
+                if vertical {
+                    Point {
+                        x: along,
+                        y: n * i32::from(cell.1),
+                    }
+                } else {
+                    Point {
+                        x: n * i32::from(cell.0),
+                        y: along,
+                    }
+                }
+            };
+            let delta = axes(6, tangent);
+            let mut now = Instant::now();
+            let mut p = start;
+            // Like the OS, clip only the normal coordinate. The pointer moves
+            // 36 to 324 pixels ALONG the edge while the push builds.
+            for i in 0..=18 {
+                let shift = axes(0, i * tangent);
+                p = Point {
+                    x: start.x + shift.x,
+                    y: start.y + shift.y,
+                };
+                a.local_motion(&r, p, delta, false, now);
+                if i < 18 {
+                    assert!(!a.active() && a.out.is_empty());
+                }
+                now += Duration::from_millis(10);
+            }
+            assert_eq!(a.peer, Some(B), "exit {cell:?}, tangent {tangent}");
+            b.network(&other, A, sent(&mut a, B), now, true);
+            a.network(&r, B, sent(&mut b, A), now, true);
+            let side = a.cue.unwrap().side;
+            assert_eq!(a.cue.unwrap().point, p);
+            assert_eq!(side.along(b.cursor), side.along(p));
+            a.out.clear();
+            b.out.clear();
+            let send = |a: &mut Engine, b: &mut Engine, d: Point, at| {
+                assert!(a.forward(Input::Move(d.x as i16, d.y as i16)));
+                b.network(&other, A, sent(a, B), at, true);
+            };
+            let landing = b.cursor;
+            send(&mut a, &mut b, delta, now);
+            assert_eq!(
+                b.cursor,
+                Point {
+                    x: landing.x + delta.x,
+                    y: landing.y + delta.y
+                }
+            );
+            now += DOUBLE;
+            for i in 0..=18 {
+                send(
+                    &mut a,
+                    &mut b,
+                    axes(if i == 0 { -10 } else { -6 }, -tangent),
+                    now,
+                );
+                if i < 18 {
+                    assert!(!b
+                        .out
+                        .iter()
+                        .any(|e| matches!(e, Effect::Send(_, Msg::Boundary(..)))));
+                }
+                now += Duration::from_millis(10);
+            }
+            assert_eq!(side.along(b.cursor), side.along(start));
+            a.network(&r, B, sent(&mut b, A), now, true);
+            b.network(&other, A, sent(&mut a, B), now, true);
+            a.network(&r, B, sent(&mut b, A), now, true);
+            assert_eq!(a.cue.unwrap().point, start);
+            assert!(a.cue.unwrap().arriving && !a.hidden() && b.hidden());
+        }
+    }
+}
+
+#[test]
+fn fast_hook_slide_waits_for_the_full_raw_vector_and_keeps_one_wave() {
+    use crate::ui::ripple::{Animation, Ripple};
+    for scale in [1., 1.5, 2.] {
+        let mut pc = new();
+        let r = resistant(B);
+        let t = Instant::now();
+        let mut p = Point { x: 0, y: 200 };
+        let delta = Point { x: -12, y: 32 };
+        pc.local_motion(&r, p, delta, false, t);
+        let mut animation = Animation::next(&mut pc, None).unwrap();
+        let mut fx = Ripple::new(animation.cue, scale);
+        let mut buf = vec![0; (fx.w * fx.h * 4) as usize];
+        for i in 1..=9 {
+            let old = p;
+            p.y += delta.y;
+            let at = t + Duration::from_millis(20 * i);
+            assert_eq!(pc.hook_motion(&r, p, old, true), None);
+            assert!(pc.raw_motion(&r, p, delta));
+            pc.local_motion(&r, p, delta, false, at);
+            if i < 9 {
+                assert!(!pc.active());
+                assert!(Animation::next(&mut pc, Some(&animation)).is_none());
+                assert!(animation.frame(&mut fx, &mut buf, &pc));
+                assert_eq!(fx.cue.point, p);
+                assert_eq!(fx.origin(fx.w, fx.h).1 + fx.h / 2, p.y);
+            }
+        }
+        assert_eq!(pc.peer, Some(A));
+        assert_eq!(pc.home, p);
+    }
+}
+
+#[test]
+fn sliding_along_a_moving_contact_never_finishes_a_push() {
+    let mut pc = new();
+    let r = resistant(B);
+    let t = Instant::now();
+    let mut p = Point { x: 0, y: 200 };
+    pc.local_move(&r, p, -10, false, t);
+    p.y += 150;
+    pc.local_move(&r, p, -80, false, t + Duration::from_millis(170));
+    let progress = pc.pressure().unwrap().1;
+    assert!(progress > 0.9 && progress < 1.);
+    for i in 1..=5 {
+        p.y += 6;
+        pc.local_motion(
+            &r,
+            p,
+            Point { x: 0, y: 6 },
+            false,
+            t + Duration::from_millis(170 + i * 15),
+        );
+        if i < 5 {
+            assert_eq!(pc.pressure().unwrap().1, progress);
+        }
+        assert!(!pc.active() && pc.out.is_empty());
+    }
+    assert!(pc.pressure().is_none());
+    pc.local_move(&r, p, -90, false, t + Duration::from_millis(250));
+    assert_eq!(pc.pressure().unwrap().1, 0.);
+    let away = Point { x: 1, ..p };
+    let delta = pc.hook_motion(&r, away, p, true).unwrap();
+    pc.local_motion(&r, away, delta, false, t + Duration::from_millis(251));
+    assert!(pc.pressure().is_none());
 }

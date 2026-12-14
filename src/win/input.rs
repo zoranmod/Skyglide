@@ -253,8 +253,12 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             return app.engine.hidden();
                         }
                         let raw = h.hooks.as_ref().is_some_and(|hooks| hooks.edge_motion);
-                        let delta = app.engine.hook_motion(&app.route, p, old, raw);
-                        return app.local_motion(p, delta, dragging(app.cfg.keyboard));
+                        let drag = dragging(app.cfg.keyboard);
+                        let Some(delta) = app.engine.hook_motion(&app.route, p, old, raw && !drag)
+                        else {
+                            return false;
+                        };
+                        return app.local_motion(p, delta, drag);
                     }
                     return false;
                 }

@@ -282,7 +282,9 @@ const TIMEOUT: Duration = Duration::from_millis(1000);
 const PUSH_DISTANCE: u32 = 80;
 const PUSH_MS: u128 = 180;
 const PUSH_IDLE: Duration = Duration::from_millis(300);
-const PUSH_DRIFT: u32 = 24;
+// Sliding alone never advances a push. Small gaps between outward samples
+// are normal when a trackpad or mouse reports the two axes separately.
+const SLIDE_TOLERANCE: u32 = 24;
 const SETTLE: Duration = Duration::from_millis(280);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -296,7 +298,8 @@ enum Departure {
 }
 
 struct Pressure {
-    cue: Cue,
+    cue: Cue, // Stable identity for one animation, even when the contact moves.
+    contact: Point,
     peer: Id,
     first: Instant,
     last: Instant,
@@ -305,12 +308,6 @@ struct Pressure {
 impl Pressure {
     fn matches(&self, point: Point, now: Instant) -> bool {
         self.cue.side.normal(self.cue.point) == self.cue.side.normal(point)
-            && self
-                .cue
-                .side
-                .along(self.cue.point)
-                .abs_diff(self.cue.side.along(point))
-                <= PUSH_DRIFT
             && now.saturating_duration_since(self.last) < PUSH_IDLE
     }
 }
@@ -445,6 +442,12 @@ impl Engine {
             .as_ref()
             .map(|p| (p.cue, p.distance as f32 / PUSH_DISTANCE as f32))
     }
+    pub fn pressure_contact(&self, cue: Cue) -> Option<Point> {
+        self.pressure
+            .as_ref()
+            .filter(|p| p.cue == cue)
+            .map(|p| p.contact)
+    }
     pub fn wave_sample(&self, side: Side) -> (u64, i32) {
         (
             self.wave_travel[side.vertical() as usize],
@@ -505,25 +508,43 @@ impl Engine {
                     .is_some_and(|edge| route.adjacent(route.me, edge.side).is_some()))
     }
     #[cfg(any(windows, test))]
-    pub fn hook_motion(&self, route: &Route, p: Point, previous: Point, raw: bool) -> Point {
+    pub fn hook_motion(
+        &self,
+        route: &Route,
+        p: Point,
+        previous: Point,
+        raw: bool,
+    ) -> Option<Point> {
         let delta = Point {
             x: p.x - previous.x,
             y: p.y - previous.y,
         };
         if self.active() || self.hidden() {
-            return delta;
+            return Some(delta);
         }
-        if raw && self.pressure.is_some() {
-            return Point::default();
+        if raw {
+            if let Some(push) = &self.pressure {
+                // The hook can report only the along-edge part before the
+                // matching raw packet. A zero delta would still be inferred
+                // from p and cancel a fast diagonal as a pure slide.
+                let side = push.cue.side;
+                let clipped = self.screens.nearest(p).near(p);
+                if side.normal(clipped) == side.normal(push.contact) {
+                    return None;
+                }
+                return Some(Point::default());
+            }
         }
         if p == previous && self.pressure.is_none() && route.edge_resistance {
-            return [(-1, 0), (1, 0), (0, -1), (0, 1)]
-                .into_iter()
-                .map(|(x, y)| Point { x, y })
-                .find(|&d| self.raw_motion(route, p, d))
-                .unwrap_or_default();
+            return Some(
+                [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                    .into_iter()
+                    .map(|(x, y)| Point { x, y })
+                    .find(|&d| self.raw_motion(route, p, d))
+                    .unwrap_or_default(),
+            );
         }
-        delta
+        Some(delta)
     }
     fn push(&mut self, peer: Id, point: Point, side: Side, dx: i32, now: Instant) -> bool {
         if let Some(p) = &mut self.pressure {
@@ -533,11 +554,15 @@ impl Engine {
                 let ms = now.saturating_duration_since(p.first).as_millis();
                 let cap = (ms.min(PUSH_MS) * PUSH_DISTANCE as u128 / PUSH_MS) as u32;
                 p.distance = p.distance.saturating_add(dx.unsigned_abs()).min(cap);
+                // Count only the outward component. A diagonal push can move
+                // arbitrarily far along this same edge without losing progress.
+                p.contact = point;
                 p.last = now;
                 return p.distance == PUSH_DISTANCE;
             }
         }
         self.pressure = Some(Pressure {
+            contact: point,
             cue: Cue {
                 point,
                 side,
@@ -551,11 +576,12 @@ impl Engine {
         false
     }
     fn off_edge(&mut self, point: Point, delta: Point, now: Instant) {
-        if self
-            .pressure
-            .as_ref()
-            .is_some_and(|p| p.cue.side.normal(delta) != 0 || !p.matches(point, now))
-        {
+        if self.pressure.as_ref().is_some_and(|p| {
+            let side = p.cue.side;
+            side.normal(delta) != 0
+                || !p.matches(point, now)
+                || side.along(p.contact).abs_diff(side.along(point)) > SLIDE_TOLERANCE
+        }) {
             self.cancel_pressure()
         }
     }

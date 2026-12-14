@@ -161,7 +161,10 @@ impl Pulse {
         Some(pulse)
     }
     fn frame(&mut self, engine: &crate::engine::Engine) -> bool {
-        if !self.animation.frame(self.fx, self.layer.bytes(), engine) {
+        if !self
+            .animation
+            .frame(&mut self.fx, self.layer.bytes(), engine)
+        {
             return false;
         }
         let (x, y) = self.fx.origin(self.fx.w, self.fx.h);
