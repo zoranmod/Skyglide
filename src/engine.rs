@@ -329,7 +329,8 @@ pub struct Engine {
     // the absolute position. No velocity or animation state on the wire.
     wave_travel: [u64; 2],
     wave_point: Point,
-    arrival_live: bool,
+    arrival_origin: Option<Point>,
+    wave_push: Point,
     vertical: Option<Vertical>,
     pressure: Option<Pressure>,
     push_edges: [bool; 2],
@@ -374,7 +375,8 @@ impl Engine {
             cue: None,
             wave_travel: [0; 2],
             wave_point: Point::default(),
-            arrival_live: false,
+            arrival_origin: None,
+            wave_push: Point::default(),
             vertical: None,
             pressure: None,
             push_edges: [false; 2],
@@ -452,7 +454,25 @@ impl Engine {
     // Sample the existing position only at paint time. Never start a trail
     // from a manual switch, a parked pointer or an interrupted handoff.
     pub fn arrival_point(&self) -> Option<Point> {
-        (self.arrival_live && !self.hidden()).then_some(self.wave_point)
+        (self.arrival_origin.is_some() && !self.hidden()).then_some(self.wave_point)
+    }
+    // Project motion onto the seam without including the four-coordinate
+    // cursor placement inset in either the trail or the angle of the wave.
+    pub fn arrival_path_point(&self, seam: Point) -> Option<Point> {
+        let p = self.arrival_point()?;
+        let start = self.arrival_origin?;
+        Some(Point {
+            x: seam.x.saturating_add(p.x.saturating_sub(start.x)),
+            y: seam.y.saturating_add(p.y.saturating_sub(start.y)),
+        })
+    }
+    // The last outward vector survives the handoff acknowledgement. A
+    // clamped cursor position alone cannot describe an oblique push.
+    pub fn wave_push(&self, side: Side) -> (f32, f32) {
+        (
+            side.normal(self.wave_push).unsigned_abs() as f32,
+            -(side.along(self.wave_push) as f32),
+        )
     }
     fn sample_motion(&mut self, delta: Point, point: Point) {
         for (sum, d) in self.wave_travel.iter_mut().zip([delta.x, delta.y]) {
@@ -547,7 +567,7 @@ impl Engine {
         true
     }
     fn end_idle(&mut self, next: Option<Id>) {
-        self.arrival_live = false;
+        self.arrival_origin = None;
         if let Some(id) = self.departed.or(self.owner_peer) {
             if self.exclusive && next != Some(id) {
                 self.out.push(Effect::Send(id, Msg::Stop(self.epoch)));
@@ -627,14 +647,15 @@ impl Engine {
     }
     fn arrival(&mut self, edge: Edge) {
         let r = self.screens.exterior(edge.side);
-        let mut point = self.screens.arrive(Some(edge));
+        let entry = self.screens.arrive(Some(edge));
+        let mut point = entry;
         if edge.side.vertical() {
             point.y = edge.side.border(r)
         } else {
             point.x = edge.side.border(r)
         }
-        self.wave_point = point;
-        self.arrival_live = true;
+        self.wave_point = entry;
+        self.arrival_origin = Some(entry);
         self.cue = Some(Cue {
             point,
             side: edge.side,
@@ -642,7 +663,7 @@ impl Engine {
         });
     }
     fn finish(&mut self, now: Instant, edge: Option<Edge>) {
-        self.arrival_live = false;
+        self.arrival_origin = None;
         self.cancel_pressure();
         self.boundary = None;
         self.pending = None;
@@ -852,6 +873,7 @@ impl Engine {
         }
         if let Some(edge) = self.screens.edge(p, delta) {
             if let Some(next) = route.adjacent(route.me, edge.side) {
+                self.wave_push = delta;
                 if route.edge_resistance
                     && !self.push(next, p, edge.side, edge.side.normal(delta), now)
                 {
@@ -918,7 +940,7 @@ impl Engine {
                 }
                 self.cancel_pressure();
                 self.cue = None;
-                self.arrival_live = false;
+                self.arrival_origin = None;
                 self.owner_peer = None;
                 self.departed = Some(id);
                 self.blocked_until = now + SETTLE;
@@ -1168,6 +1190,7 @@ impl Engine {
                         } else {
                             self.push_edges[usize::from(edge.side == Side::Right)]
                         };
+                        self.wave_push = delta;
                         if resist && !self.push(id, q, edge.side, edge.side.normal(delta), now) {
                             return;
                         }

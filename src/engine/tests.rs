@@ -1185,14 +1185,72 @@ fn trail_follows_arrival_and_ends_on_stop_or_physical_takeover() {
         b.network(&route(B), A, sent(&mut a, B), t, true);
         a.network(&route(A), B, sent(&mut b, A), t, true);
         assert_eq!(a.arrival_point(), None);
-        assert_eq!(b.arrival_point(), Some(Point { x: 0, y: 400 }));
+        let seam = Point { x: 0, y: 400 };
+        assert_eq!(b.arrival_point(), Some(Point { x: 4, y: 400 }));
+        assert_eq!(b.arrival_path_point(seam), Some(seam));
         b.accept(A, Input::Move(35, 14), t);
         assert_eq!(b.arrival_point(), Some(Point { x: 39, y: 414 }));
+        assert_eq!(b.arrival_path_point(seam), Some(Point { x: 35, y: 414 }));
         if takeover {
             b.local_move(&route(B), Point { x: 44, y: 416 }, 5, false, t)
         } else {
             b.stop(t)
         }
         assert_eq!(b.arrival_point(), None);
+    }
+}
+
+#[test]
+fn diagonal_contact_survives_pressure_ack_and_arrival_inset() {
+    for (cell, edge, delta) in [
+        (Cell(-1, 0), Point { x: 0, y: 420 }, Point { x: -80, y: 60 }),
+        (
+            Cell(1, 0),
+            Point { x: 1599, y: 420 },
+            Point { x: 80, y: -60 },
+        ),
+        (Cell(0, -1), Point { x: 600, y: 0 }, Point { x: 60, y: -80 }),
+        (
+            Cell(0, 1),
+            Point { x: 600, y: 899 },
+            Point { x: -60, y: 80 },
+        ),
+    ] {
+        for resistance in [false, true] {
+            let (mut a, mut b) = (new(), new());
+            let mut r = route(A);
+            r.cells = vec![Cell(0, 0), cell, Cell(2, 2)];
+            r.edge_resistance = resistance;
+            let mut now = Instant::now();
+            a.local_motion(&r, edge, delta, false, now);
+            if resistance {
+                let (cue, _) = a.pressure().unwrap();
+                assert_eq!(
+                    a.wave_push(cue.side),
+                    (80., -(cue.side.along(delta) as f32))
+                );
+                now += Duration::from_millis(205);
+                a.local_motion(&r, edge, delta, false, now);
+            }
+            b.network(&route(B), A, sent(&mut a, B), now, true);
+            a.network(&r, B, sent(&mut b, A), now, true);
+            let exit = a.cue.unwrap();
+            assert_eq!(
+                a.wave_push(exit.side),
+                (80., -(exit.side.along(delta) as f32))
+            );
+            let entry = b.cue.unwrap();
+            assert!(entry.arriving && !exit.arriving && exit.side.other() == entry.side);
+            let p = entry.point;
+            assert_eq!(b.arrival_path_point(p), Some(p));
+            b.accept(A, Input::Move(delta.x as i16, delta.y as i16), now);
+            assert_eq!(
+                b.arrival_path_point(p),
+                Some(Point {
+                    x: p.x + delta.x,
+                    y: p.y + delta.y
+                })
+            );
+        }
     }
 }

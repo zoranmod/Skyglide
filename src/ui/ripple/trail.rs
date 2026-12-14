@@ -1,11 +1,12 @@
 //! Arrival-only light in the existing click-through wave surface. Store
 //! relative positions for this animation only, sampled once per paint.
-use super::{Motion, Ripple};
+use super::{ease_out, Axis, Motion, Ripple, DURATION, WAVE_SCALE};
 use crate::engine::Point;
 
-const LENGTH: f32 = 90.;
-const WINDOW: f32 = 0.180;
-const FADE: f32 = 0.180;
+const LENGTH: f32 = 132.;
+const WINDOW: f32 = 0.210;
+const FADE: f32 = 0.195;
+const THICKNESS: f32 = 1.25;
 const RADIUS: f32 = 8.;
 
 #[derive(Clone, Copy, Default)]
@@ -15,13 +16,22 @@ struct Sample {
     time: f32,
 }
 
-// Slot zero is the seam. Enough space for 180 ms at 144 Hz, with a hard
+// Slot zero is the seam. Enough space for 210 ms at 240 Hz, with a hard
 // bound even when a platform refreshes faster than its animation timer.
-#[derive(Default)]
 pub(super) struct Trail {
-    samples: [Sample; 32],
+    samples: [Sample; 64],
     last: usize,
     length: f32,
+}
+
+impl Default for Trail {
+    fn default() -> Self {
+        Self {
+            samples: [Sample::default(); 64],
+            last: 0,
+            length: 0.,
+        }
+    }
 }
 
 impl Trail {
@@ -48,6 +58,48 @@ impl Trail {
         };
     }
 
+    // At a bend the crest belongs on the section reached by the wave,
+    // not on a straight shortcut to the newest pointer position.
+    fn axis_at(&self, fx: Ripple, distance: f32) -> Axis {
+        debug_assert!(distance > 0.);
+        let mut remaining = distance;
+        let mut target = self.samples[self.last];
+        for pair in self.samples[..=self.last].windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            let length = dx.hypot(dy);
+            if remaining <= length {
+                let f = remaining / length;
+                target.x = a.x + f * dx;
+                target.y = a.y + f * dy;
+                // The crest travels the chord, not the accumulated arc length.
+                let (n, t) = if fx.cue.side.vertical() {
+                    (target.y, target.x)
+                } else {
+                    (target.x, target.y)
+                };
+                return Axis {
+                    inward: n.abs() / distance,
+                    along: t / distance,
+                };
+            }
+            remaining -= length;
+        }
+        if fx.cue.side.vertical() {
+            Axis::new(target.y, target.x)
+        } else {
+            Axis::new(target.x, target.y)
+        }
+    }
+
+    fn directed(&self, fx: Ripple, now: f32, mut motion: Motion) -> Motion {
+        let depth = Ripple::arrival_depth(ease_out(now / DURATION), motion);
+        motion.axis = self.axis_at(fx, (depth + 1.1) * WAVE_SCALE);
+        motion.offset = 0.;
+        motion
+    }
+
     pub(super) fn frame(
         &mut self,
         fx: Ripple,
@@ -56,21 +108,32 @@ impl Trail {
         point: Point,
         motion: Motion,
     ) -> bool {
-        let wave = fx.release(buf, now, motion);
         self.sample(fx, now, point);
+        let wave = fx.release(buf, now, self.directed(fx, now, motion));
         if self.last == 0 || now >= self.samples[self.last].time + FADE {
             return wave;
         }
         if !wave {
             buf.fill(0)
         }
-        // The screen origin is in physical pixels on Windows and points on
-        // macOS. Rasterize in surface pixels in either case.
-        let unit = fx.pixels_per_coord as i32;
-        let (ox, oy) = fx.origin(fx.w / unit, fx.h / unit);
+        self.paint(fx, buf, now);
+        true
+    }
+
+    fn paint(&self, fx: Ripple, buf: &mut [u8], now: f32) {
+        // Start exactly at the centre of the same seam as the wave, including
+        // the far edge on Retina where a coordinate covers two device pixels.
+        use crate::engine::Side;
+        let (w, h) = (fx.w as f32, fx.h as f32);
+        let (x, y) = match fx.cue.side {
+            Side::Left => (0., h * 0.5),
+            Side::Right => (w, h * 0.5),
+            Side::Top => (w * 0.5, 0.),
+            Side::Bottom => (w * 0.5, h),
+        };
         let to_pixel = |p: Sample| Sample {
-            x: (fx.cue.point.x - ox) as f32 * fx.pixels_per_coord + p.x * fx.scale,
-            y: (fx.cue.point.y - oy) as f32 * fx.pixels_per_coord + p.y * fx.scale,
+            x: x + p.x * fx.scale,
+            y: y + p.y * fx.scale,
             time: p.time,
         };
         for pair in self.samples[..=self.last].windows(2) {
@@ -78,7 +141,6 @@ impl Trail {
                 segment(fx, buf, now, to_pixel(pair[0]), to_pixel(pair[1]));
             }
         }
-        true
     }
 }
 
@@ -86,7 +148,7 @@ fn segment(fx: Ripple, buf: &mut [u8], now: f32, a: Sample, b: Sample) {
     let dx = b.x - a.x;
     let dy = b.y - a.y;
     let inv = 1. / (dx * dx + dy * dy);
-    let pad = RADIUS * fx.scale;
+    let pad = RADIUS * THICKNESS * fx.scale;
     let left = ((a.x.min(b.x) - pad).floor() as i32).max(0);
     let right = ((a.x.max(b.x) + pad).ceil() as i32).min(fx.w);
     let top = ((a.y.min(b.y) - pad).floor() as i32).max(0);
@@ -107,7 +169,7 @@ fn segment(fx: Ripple, buf: &mut [u8], now: f32, a: Sample, b: Sample) {
                 continue;
             }
             let intensity = start + (end - start) * t;
-            let d = d2.sqrt() / (fx.scale * (0.35 + 0.65 * intensity));
+            let d = d2.sqrt() / (THICKNESS * fx.scale * (0.35 + 0.65 * intensity));
             let core = (1. - d / 1.55).max(0.);
             let cyan = (1. - d / 3.6).max(0.).powi(2);
             let glow = (1. - d / RADIUS).max(0.).powi(2);
@@ -141,6 +203,108 @@ mod tests {
     }
     fn buffer(fx: Ripple) -> Vec<u8> {
         vec![0; (fx.w * fx.h * 4) as usize]
+    }
+
+    #[test]
+    fn angle_does_not_flatten_as_the_wave_fades() {
+        for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+            for fx in [Ripple::new(cue(side), 1.25), Ripple::mac(cue(side))] {
+                let start = fx.cue.point;
+                for degrees in [-85_f32, -65., -45., -25., 0., 25., 45., 65., 85.] {
+                    let (sin, cos) = degrees.to_radians().sin_cos();
+                    let sign = if matches!(side, Side::Right | Side::Bottom) {
+                        -1.
+                    } else {
+                        1.
+                    };
+                    let (n, t) = (
+                        (cos * 10000. * sign).round() as i32,
+                        (sin * 10000.).round() as i32,
+                    );
+                    let (dx, dy) = if side.vertical() { (t, n) } else { (n, t) };
+                    let mut trail = Trail::default();
+                    trail.sample(
+                        fx,
+                        0.01,
+                        Point {
+                            x: start.x + dx,
+                            y: start.y + dy,
+                        },
+                    );
+                    assert!((trail.length - 132.).abs() < 0.001);
+                    for time in [0.02, 0.25] {
+                        let axis = trail.directed(fx, time, Motion::default()).axis;
+                        let angle = axis.along.atan2(axis.inward).to_degrees();
+                        assert!((angle - degrees).abs() < 0.01, "{angle} vs {degrees}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn crest_walks_the_polyline_without_cutting_corners() {
+        let fx = Ripple::new(cue(Side::Left), 1.);
+        let p = fx.cue.point;
+        let mut trail = Trail::default();
+        trail.sample(
+            fx,
+            0.012,
+            Point {
+                x: p.x + 12,
+                y: p.y + 16,
+            },
+        );
+        trail.sample(
+            fx,
+            0.024,
+            Point {
+                x: p.x + 42,
+                y: p.y + 16,
+            },
+        );
+        for (distance, n, t) in [(10., 6., 8.), (20., 12., 16.), (40., 32., 16.)] {
+            let axis = trail.axis_at(fx, distance);
+            assert!((axis.inward * distance - n).abs() < 0.001);
+            assert!((axis.along * distance - t).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn actual_pixels_follow_the_diagonal_on_all_edges() {
+        for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+            let fx = Ripple::mac(cue(side));
+            let mut buf = buffer(fx);
+            let sign = if matches!(side, Side::Right | Side::Bottom) {
+                -1.
+            } else {
+                1.
+            };
+            for dy in [-1., 1.] {
+                let time = 0.095;
+                let motion = Motion {
+                    axis: Axis::new(1., dy),
+                    ..Motion::default()
+                };
+                let d = (Ripple::arrival_depth(ease_out(time / DURATION), motion) + 1.1)
+                    * fx.scale
+                    * WAVE_SCALE
+                    * motion.axis.inward;
+                assert!(fx.release(&mut buf, time, motion));
+                let (w, h) = (fx.w as f32, fx.h as f32);
+                let sample = |s: f32| {
+                    let size = if side.vertical() { h } else { w };
+                    let a = if sign > 0. { d } else { size - d };
+                    let (x, y) = if side.vertical() {
+                        (w * 0.5 + s * d, a)
+                    } else {
+                        (a, h * 0.5 + s * d)
+                    };
+                    buf[((y as i32 * fx.w + x as i32) * 4 + 3) as usize]
+                };
+                assert!(sample(dy) > 100 && sample(-dy) < 8);
+            }
+        }
     }
 
     #[test]
@@ -179,11 +343,24 @@ mod tests {
                 let b = point(48, 0);
                 trail.sample(fx, 0.030, a);
                 assert!(trail.frame(fx, &mut buf, 0.060, b, Motion::default()));
-                fx.release(&mut plain, 0.060, Motion::default());
+                fx.release(
+                    &mut plain,
+                    0.060,
+                    trail.directed(fx, 0.060, Motion::default()),
+                );
+                // The bright crest can now coincide with the bend. Check
+                // the trail itself and the exact lighten composite separately.
+                let mut light = buffer(fx);
+                trail.paint(fx, &mut light, 0.060);
                 for p in [a, b] {
                     let i = (((p.y - oy) * fx.w + (p.x - ox)) * unit * 4) as usize;
-                    assert!(buf[i + 3] > plain[i + 3]);
+                    assert!(light[i + 3] > 0);
                 }
+                assert!(buf
+                    .iter()
+                    .zip(&plain)
+                    .zip(&light)
+                    .all(|((&a, &b), &c)| a == b.max(c)));
                 let mid = point(24, 0);
                 let i = (((mid.y - oy) * fx.w + (mid.x - ox)) * unit * 4) as usize;
                 assert_eq!(buf[i..i + 4], plain[i..i + 4]);
@@ -206,9 +383,9 @@ mod tests {
             x: fx.cue.point.x + 70,
             ..fx.cue.point
         };
-        let i = (104 * fx.w as usize + 70) * 4;
+        let i = ((fx.h / 2 * fx.w + 70) * 4) as usize;
         let mut prev = 255;
-        for time in [0.03, 0.07, 0.11, 0.17, 0.22] {
+        for time in [0.03, 0.07, 0.11, 0.17, 0.23] {
             t.frame(fx, &mut b, time, p, Motion::default());
             fx.release(&mut plain, time, Motion::default());
             assert!(b[i] < prev);
@@ -235,8 +412,8 @@ mod tests {
             },
         );
         assert_eq!(t.length, LENGTH);
-        assert!((t.samples[1].x - 54.).abs() < 0.001);
-        assert!((t.samples[1].y + 72.).abs() < 0.001);
+        assert!((t.samples[1].x - 79.2).abs() < 0.001);
+        assert!((t.samples[1].y + 105.6).abs() < 0.001);
         t.sample(fx, 0.02, edge);
         assert_eq!(t.last, 1);
         let mut late = Trail::default();
@@ -257,6 +434,67 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Offline synthetic diagonal and curve reference at 2x"]
+    fn render_direction_sheet() {
+        let (w, h) = (1040usize, 400usize);
+        let mut page = vec![0u8; w * h * 3];
+        for (case, degrees) in [-65_f32, -45., 30., 0.].into_iter().enumerate() {
+            let fx = Ripple::mac(cue(Side::Left));
+            let mut buf = buffer(fx);
+            let mut trail = Trail::default();
+            for i in 1..=10 {
+                let distance = i as f32 * 10.5;
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let (x, y) = if case == 3 {
+                    (distance * 0.89, -0.005 * distance * distance)
+                } else {
+                    (distance * cos, distance * sin)
+                };
+                let point = Point {
+                    x: fx.cue.point.x + x.round() as i32,
+                    y: fx.cue.point.y + y.round() as i32,
+                };
+                trail.frame(
+                    fx,
+                    &mut buf,
+                    i as f32 * 0.009,
+                    point,
+                    Motion {
+                        energy: 0.86,
+                        ..Motion::default()
+                    },
+                );
+            }
+            for row in 0..h {
+                for col in 0..260 {
+                    let dst = (row * w + case * 260 + col) * 3;
+                    let base = if col == 0 {
+                        [73, 96, 148]
+                    } else {
+                        [13, 18, 38]
+                    };
+                    let src = ((row + (fx.h as usize - h) / 2) * fx.w as usize + col) * 4;
+                    for ch in 0..3 {
+                        page[dst + ch] = (buf[src + 2 - ch] as u32
+                            + base[ch] * (255 - buf[src + 3] as u32) / 255)
+                            as u8;
+                    }
+                }
+            }
+        }
+        std::fs::create_dir_all("target/previews").unwrap();
+        let writer = std::fs::File::create("target/previews/direction.png").unwrap();
+        let mut encoder = png::Encoder::new(writer, w as u32, h as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&page)
+            .unwrap();
+    }
+
+    #[test]
     #[ignore = "Release build arrival renderer including wave and trail, without OS compositing"]
     fn measure_arrival() {
         for fx in [
@@ -265,7 +503,7 @@ mod tests {
             Ripple::mac(cue(Side::Left)),
         ] {
             let mut buf = buffer(fx);
-            let frames = 22;
+            let frames = 25;
             let repeats = 50;
             let start = std::time::Instant::now();
             for _ in 0..repeats {
@@ -278,6 +516,13 @@ mod tests {
                         Side::Left => p.x += d,
                         Side::Top => p.y += d,
                         _ => unreachable!(),
+                    }
+                    // Include a steep path and a shallow diagonal.
+                    if fx.cue.side == Side::Left {
+                        p.x = fx.cue.point.x + d / 3;
+                        p.y -= d;
+                    } else if fx.cue.side == Side::Top {
+                        p.x += d / 2;
                     }
                     trail.frame(
                         fx,

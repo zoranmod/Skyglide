@@ -6,9 +6,39 @@ use crate::engine::{Cue, Engine, Side};
 use std::time::Instant;
 use trail::Trail;
 
-pub const WIDTH: i32 = 80;
-pub const HEIGHT: i32 = 168;
+pub const WIDTH: i32 = 96;
+pub const HEIGHT: i32 = 272;
+const WAVE_SCALE: f32 = 1.22;
+const ARRIVAL_DEPTH: i32 = 144; // 132 px path + 10 px glow and edge padding
 pub const DURATION: f32 = 0.32;
+
+// Edge-relative axis, unit length on straight paths. Compress the normal component instead
+// of clipping a slope at steep angles. The tangent stays signed.
+#[derive(Clone, Copy, Debug)]
+struct Axis {
+    inward: f32,
+    along: f32,
+}
+impl Default for Axis {
+    fn default() -> Self {
+        Self {
+            inward: 1.,
+            along: 0.,
+        }
+    }
+}
+impl Axis {
+    fn new(normal: f32, tangent: f32) -> Self {
+        let len = normal.hypot(tangent);
+        if len < f32::EPSILON {
+            return Self::default();
+        }
+        Self {
+            inward: normal.abs() / len,
+            along: tangent / len,
+        }
+    }
+}
 
 // Integrate only at paint time. The same displacement in one trackpad
 // event or a batch of raw mouse samples produces the same impulse.
@@ -17,6 +47,7 @@ struct Motion {
     speed: f32,
     energy: f32,
     offset: f32,
+    axis: Axis,
 }
 impl Motion {
     fn depth(self) -> f32 {
@@ -62,14 +93,13 @@ impl Animation {
         if pressure.is_none() && !cue.arriving {
             if let Some(a) = current.filter(|a| a.pressure.is_some() && a.cue.side == cue.side) {
                 motion = a.motion;
-                // The release surface is centered on the final contact.
-                motion.offset = (motion.offset
-                    + cue
-                        .side
-                        .along(a.cue.point)
-                        .saturating_sub(cue.side.along(cue.point)) as f32)
-                    .clamp(-24., 24.);
+                // The release is already centered on the final point of contact.
+                motion.offset = 0.;
             }
+        }
+        if !cue.arriving {
+            let (n, tangent) = engine.wave_push(cue.side);
+            motion.axis = Axis::new(n, tangent);
         }
         let now = Instant::now();
         Some(Self {
@@ -90,13 +120,20 @@ impl Animation {
         let (travel, y) = engine.wave_sample(self.cue.side);
         if self.pressure.is_some() || self.cue.arriving {
             let delta = travel.wrapping_sub(self.travel) as f32;
-            let dy = y.saturating_sub(self.cue.side.along(self.cue.point)) as f32;
+            let dy = if self.cue.arriving {
+                0.
+            } else {
+                let (n, tangent) = engine.wave_push(self.cue.side);
+                self.motion.axis = Axis::new(n, tangent);
+                y.saturating_sub(self.cue.side.along(self.cue.point)) as f32 * fx.pixels_per_coord
+                    / fx.scale
+            };
             self.motion.step(dt, delta, dy);
             self.travel = travel;
         }
         let Some(strength) = &mut self.pressure else {
             if self.cue.arriving {
-                let Some(point) = engine.arrival_point() else {
+                let Some(point) = engine.arrival_path_point(self.cue.point) else {
                     return false;
                 };
                 return self.trail.frame(fx, buf, elapsed, point, self.motion);
@@ -129,7 +166,7 @@ pub struct Ripple {
 impl Ripple {
     pub fn new(cue: Cue, scale: f32) -> Self {
         let (depth, span) = if cue.arriving {
-            (104, 208)
+            (ARRIVAL_DEPTH, ARRIVAL_DEPTH * 2)
         } else {
             (WIDTH, HEIGHT)
         };
@@ -176,8 +213,9 @@ impl Ripple {
         )
     }
 
-    /// Premultiplied BGRA into the native buffer. No screen readback, heap
-    /// allocation, or full-screen blur. Draw only the band touched by the wave.
+    fn arrival_depth(travel: f32, motion: Motion) -> f32 {
+        (41. + 9. * motion.energy) * travel
+    }
     fn release(self, buf: &mut [u8], seconds: f32, motion: Motion) -> bool {
         if !(0.0..DURATION).contains(&seconds) {
             return false;
@@ -188,7 +226,7 @@ impl Ripple {
         let energy = (1. - t * t) * (1. - t);
         let radius = 35. + 47. * travel;
         let depth = if arrival {
-            (41. + 9. * motion.energy) * travel
+            Self::arrival_depth(travel, motion)
         } else {
             let recoil = ((t - 0.2) * 1.25).max(0.);
             // Damped rebound. A fast push compresses the crest farther
@@ -217,6 +255,7 @@ impl Ripple {
             motion,
         );
     }
+    /// Premultiplied BGRA on the small seam surface. No per-frame allocations.
     #[allow(clippy::too_many_arguments)]
     fn band(
         self,
@@ -236,25 +275,45 @@ impl Ripple {
         } else {
             (self.w, self.h)
         };
-        let step = 1. / self.scale;
+        let step = 1. / (self.scale * WAVE_SCALE);
         let w = w as usize;
         let right = matches!(self.cue.side, Side::Right | Side::Bottom);
         buf.fill(0);
-        for j in 0..h as usize {
-            let y = (j as f32 + 0.5 - h as f32 * 0.5) * step - offset;
-            let d = y.abs() / radius;
-            if d >= 1. {
-                continue;
+        // Project the wave's depth axis onto the measured direction. At
+        // grazing angles several samples land in one column. Keep the
+        // brightest instead of skipping the narrow crest between pixels.
+        let project = motion.axis.inward < step / 1.25;
+        let col_step = if project {
+            step
+        } else {
+            step / motion.axis.inward
+        };
+        let end = ((depth + 49.) / col_step).ceil() as usize;
+        for sample in 0..end {
+            let x = (sample as f32 + 0.5) * col_step;
+            let i = if project {
+                ((sample as f32 + 0.5) * motion.axis.inward) as usize
+            } else {
+                sample
+            };
+            if i >= w {
+                break;
             }
-            let band = (1. - d * d).powi(2);
-            let a = band * energy * gain;
-            let x0 = 1.1 + depth * band.powi(3);
-            let inner = 1.1 + 0.35 * depth * band;
-            let spark = (1. - y.abs() / 8.).max(0.).powi(2) * flare;
-            let end = ((x0 + 32. + spark * 15.) / step).ceil() as usize;
-            let hue = (0.5 + y / 84.).clamp(0., 1.);
-            for i in 0..w.min(end) {
-                let x = (i as f32 + 0.5) * step;
+            let center = h as f32 * 0.5 + offset * self.scale + x * motion.axis.along / step;
+            let lo = (center - radius / step).floor().max(0.) as usize;
+            let hi = (center + radius / step).ceil().min(h as f32) as usize;
+            for j in lo..hi {
+                let y = (j as f32 + 0.5 - center) * step;
+                let d = y.abs() / radius;
+                if d >= 1. {
+                    continue;
+                }
+                let band = (1. - d * d).powi(2);
+                let a = band * energy * gain;
+                let x0 = 1.1 + depth * band.powi(3);
+                let inner = 1.1 + 0.35 * depth * band;
+                let spark = (1. - y.abs() / 8.).max(0.).powi(2) * flare;
+                let hue = (0.5 + y / 84.).clamp(0., 1.);
                 let dist = (x - x0).abs();
                 let core = (1. - dist / 1.8).max(0.);
                 let rim = (1. - (x - inner).abs() / 1.35).max(0.) * travel;
@@ -276,6 +335,9 @@ impl Ripple {
                 } else {
                     j * w + k
                 } * 4;
+                if project && buf[pos + 3] >= blue as u8 {
+                    continue;
+                }
                 buf[pos..pos + 4].copy_from_slice(&[
                     blue as u8,
                     (green + (blue - green) * light) as u8,
@@ -382,7 +444,7 @@ mod tests {
                 },
                 1.25,
             );
-            let (depth, span) = if arriving { (130, 260) } else { (100, 210) };
+            let (depth, span) = if arriving { (180, 360) } else { (120, 340) };
             assert_eq!((l.w, l.h), (depth, span));
             assert_eq!(l.origin(l.w, l.h), (-1920, 200 - span / 2));
             assert_eq!(r.origin(r.w, r.h), (-1919 - depth, 200 - span / 2));
