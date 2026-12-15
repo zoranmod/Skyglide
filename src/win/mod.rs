@@ -97,6 +97,7 @@ struct Host {
     toggle: tray_toggle::TrayToggle,
     restart: u32,
     tip: String,
+    status: ui::status::Status,
     tray_retry: Option<Instant>,
     open_attempts: u8,
     watch: bool,
@@ -107,20 +108,23 @@ struct Pulse {
     fx: ui::ripple::Ripple,
     animation: ui::ripple::Animation,
 }
+unsafe fn animations_enabled() -> bool {
+    let mut enabled: i32 = 1;
+    SystemParametersInfoW(
+        SPI_GETCLIENTAREAANIMATION,
+        0,
+        (&mut enabled as *mut i32).cast(),
+        0,
+    );
+    enabled != 0
+}
 impl Pulse {
     unsafe fn new(
         animation: ui::ripple::Animation,
         engine: &crate::engine::Engine,
     ) -> Option<Self> {
         let cue = animation.cue;
-        let mut enabled: i32 = 1;
-        SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            (&mut enabled as *mut i32).cast(),
-            0,
-        );
-        if enabled == 0 {
+        if !animations_enabled() {
             return None;
         }
         let monitor = MonitorFromPoint(
@@ -341,26 +345,7 @@ impl Host {
         }
         let size = GetSystemMetrics(SM_CXSMICON).clamp(16, 64) as u32;
         let mut pix = tiny_skia::Pixmap::new(size, size).unwrap();
-        ui::icons::logo(&mut pix.as_mut(), 0., 0., size as f32, None);
-        if self.app.engine.active() {
-            let d = size as f32;
-            crate::draw::fill_circle(
-                &mut pix.as_mut(),
-                d * 0.78,
-                d * 0.78,
-                d * 0.22,
-                0x14313a,
-                255,
-            );
-            crate::draw::fill_circle(
-                &mut pix.as_mut(),
-                d * 0.78,
-                d * 0.78,
-                d * 0.16,
-                0x39d792,
-                255,
-            );
-        }
+        self.status.paint(&mut pix.as_mut());
         let mask = vec![0u8; size.div_ceil(16) as usize * 2 * size as usize];
         let icon = CreateIcon(
             GetModuleHandleW(null_mut()),
@@ -391,6 +376,7 @@ impl Host {
         }
     }
     unsafe fn refresh(&mut self) {
+        let changed = self.status.update(&self.app, || animations_enabled());
         if let Some(animation) = ui::ripple::Animation::next(
             &mut self.app.engine,
             self.pulse.as_ref().map(|p| &p.animation),
@@ -433,7 +419,7 @@ impl Host {
             if Instant::now() >= retry {
                 self.tray(NIM_ADD);
             }
-        } else if self.app.dirty && self.app.tip() != self.tip {
+        } else if changed || (self.app.dirty && self.app.tip() != self.tip) {
             self.tray(NIM_MODIFY)
         }
         if self.app.dirty {
@@ -800,6 +786,7 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             toggle: Default::default(),
             restart: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             tip: String::new(),
+            status: Default::default(),
             tray_retry: None,
             open_attempts: 0,
             watch: false,

@@ -23,7 +23,7 @@ Download the four draft files to `target/windows-update` and run `cargo test --l
 
 The hosted macOS job uses ad hoc signing for tests. Prepare public Mac packages with a consistent Developer ID Application identity on a signing machine. Set `SKYGLIDE_SIGN` for `sh mac/bundle.sh --universal` and `SKYGLIDE_INSTALLER_SIGN` to the Developer ID Installer identity for `sh mac/installer.sh`. Complete distribution signing and notarization before creating the update manifest. Keep Apple Development builds local.
 
-The 0.1.6, 0.1.7, 0.1.8, 0.1.9, 0.1.10, 0.1.11, 0.1.12, 0.1.13, 0.1.14 and 0.1.15 development previews use an explicit exception for the ad hoc CI build, as in 0.1.3. Their release notes warn about Gatekeeper and fresh input permissions. Certificate-signed local installations retain their original identity and cannot upgrade using the ad hoc ZIP.
+The 0.1.6, 0.1.7, 0.1.8, 0.1.9, 0.1.10, 0.1.11, 0.1.12, 0.1.13, 0.1.14, 0.1.15 and 0.1.16 development previews use an explicit exception for the ad hoc CI build, as in 0.1.3. Their release notes warn about Gatekeeper and fresh input permissions. Certificate-signed local installations retain their original identity and cannot upgrade using the ad hoc ZIP.
 
 Run `cargo test --locked check_mac_update_bundle -- --ignored` on the signing machine. For a certificate-signed build the test also checks that a disposable ad hoc replacement is rejected. Before swapping bundles, the updater verifies the new app against the installed app's designated requirement. A deliberate change of signing identity requires a manual install and may need fresh approval from the user. Legacy ad hoc copies can migrate through the signed update channel.
 

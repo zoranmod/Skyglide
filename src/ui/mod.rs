@@ -3,6 +3,7 @@ mod electric;
 pub mod icons;
 pub mod ripple;
 mod screens;
+pub mod status;
 use crate::{
     app::{Action, App, InputStatus, Page},
     config::MAX,

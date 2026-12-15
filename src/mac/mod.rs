@@ -89,6 +89,7 @@ struct Host {
     last_check: Option<Instant>,
     frames: Option<Retained<AnyObject>>,
     tip: String,
+    status: ui::status::Status,
 }
 struct Pulse {
     surface: Surface,
@@ -197,9 +198,9 @@ fn schedule(t: &Target, secs: f64, action: objc2::runtime::Sel) -> Retained<AnyO
     }
 }
 impl Host {
-    fn badge(&mut self) {
+    fn badge(&mut self, changed: bool) {
         let tip = self.app.tip();
-        if self.tip == tip {
+        if !changed && self.tip == tip {
             return;
         }
         self.tip = tip;
@@ -207,12 +208,9 @@ impl Host {
             let b: Retained<AnyObject> = msg_send![&*self.item, button];
             let _: () = msg_send![&*b,setToolTip:&*NSString::from_str(&self.tip)];
             let mut pix = tiny_skia::Pixmap::new(54, 54).unwrap();
-            ui::icons::logo(&mut pix.as_mut(), 0., 0., 54., Some(0));
-            if self.app.engine.active() {
-                crate::draw::fill_circle(&mut pix.as_mut(), 43., 43., 9., 0, 255);
-            }
+            self.status.paint(&mut pix.as_mut());
             if let Some(img) = surface::image(pix.data(), 54, 54, 3.) {
-                let _: () = msg_send![&*img,setTemplate:true];
+                let _: () = msg_send![&*img,setTemplate:false];
                 let _: () = msg_send![&*b,setImage:&*img];
             }
         }
@@ -234,6 +232,7 @@ impl Host {
             }
             true
         });
+        let changed = self.status.update(&self.app, || !reduce_motion());
         if let Some(animation) = ui::ripple::Animation::next(
             &mut self.app.engine,
             self.pulse.as_ref().map(|p| &p.animation),
@@ -243,8 +242,10 @@ impl Host {
             self.filament = companion.and_then(|a| Pulse::new(a, Kind::Filament));
             self.paint();
         }
+        if changed || self.app.dirty {
+            self.badge(changed)
+        }
         if self.app.dirty {
-            self.badge();
             if let Some(f) = &mut self.fly {
                 f.panel.sync(&self.app);
                 self.paint()
@@ -564,8 +565,9 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             last_check: None,
             frames: None,
             tip: String::new(),
+            status: Default::default(),
         };
-        h.badge();
+        h.badge(true);
         HOST.with(|host| *host.borrow_mut() = Some(h));
         let _: () = msg_send![&*ns, finishLaunching];
         if first {

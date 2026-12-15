@@ -97,6 +97,7 @@ fn hidden_window_panel() {
         let mut host = Host {
             hwnd,
             tip: app.tip(),
+            status: Default::default(),
             tray_retry: None,
             open_attempts: 0,
             app,

@@ -4,7 +4,7 @@
 
 Move your mouse past the edge of one computer and keep working on another. SkyGlide lives in the Windows system tray or macOS menu bar. It runs on your local network, with optional keyboard sharing and no account or cloud relay.
 
-**[Download the 0.1.15 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.15)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
+**[Download the 0.1.16 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.16)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
 
 ### A layout that fits your desk
 
@@ -27,7 +27,9 @@ The pairing, nickname and screen position stay in place, even after restarting S
 
 ### Follow the pointer
 
-**In 0.1.15**, both ends of a crossing use the destination colour. Windows gets a blue-violet wave and macOS gets coral-pink. A short trail follows up to 132 logical pixels of the latest motion, curls into an electrical loop around the pointer and breaks into arcs. The effect ends after 610 ms. The source includes four optional destination colour flags in the encrypted handoff so another computer can show the right colour on a return or onward crossing. No extra motion packets are sent.
+The Windows tray and Mac menu bar show the same full-colour SkyGlide logo. A short pulse marks a switch. While one computer controls another, a blue dot means the pointer is on Windows and a coral dot means it is on macOS. The dot disappears on return.
+
+Both ends of a crossing use the destination colour. Windows gets a blue-violet wave and macOS gets coral-pink. A short trail follows up to 132 logical pixels of the latest motion, curls into an electrical loop around the pointer and breaks into arcs. The effect ends after 610 ms. The source includes four optional destination colour flags in the encrypted handoff so another computer can show the right colour on a return or onward crossing. No extra motion packets are sent.
 
 Select a computer in Settings to see a spark travel between displays. Dragging, pausing, switching themes and toggling options give short visual feedback. System reduced motion disables the effects. Selecting a computer on the main panel still switches immediately without an arrival animation.
 
@@ -45,8 +47,8 @@ I've tested SkyGlide on the two computers I have. I'd love help testing larger s
 
 Quit any running copy before using a standalone installer. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.15** and **Install 0.1.15 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.15/SkyGlide-0.1.15-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
-- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.15/SkyGlide-0.1.15-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
+- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.16** and **Install 0.1.16 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.16/SkyGlide-0.1.16-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.16/SkyGlide-0.1.16-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
 The in-app updater verifies an Ed25519 signature for each platform. The Windows preview has no Authenticode publisher certificate. The public Mac preview is ad hoc signed, the PKG is unsigned and neither is notarized by Apple. macOS may block the package or request fresh input permissions. Keep system protections enabled. If your Mac uses a locally certificate-signed build, keep the same identity when upgrading. Its updater will reject a replacement with an ad hoc signature.
 
