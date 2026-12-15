@@ -4,11 +4,11 @@
 
 Move your mouse past the edge of one computer and keep working on another. SkyGlide lives in the Windows system tray or macOS menu bar. It runs on your local network, with optional keyboard sharing and no account or cloud relay.
 
-**[Download the 0.1.16 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.16)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
+**[Download the 0.1.17 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.17)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
 
 ### A layout that fits your desk
 
-Arrange up to six **computers** in a row or move one above and one below a central computer. The panel expands to fit the occupied rows and columns. A wave follows the edge you push against. Cross the top at a quarter of the screen width and the pointer enters the other computer near the same fraction of its bottom edge.
+Arrange up to six **computers** in a row or move one above and one below a central computer. The panel expands to fit the occupied rows and columns. An arrow of light follows the edge you push against. Cross the top at a quarter of the screen width and the pointer enters the other computer near the same fraction of its bottom edge.
 
 <p align="center">
   <img src="docs/images/column.png" width="36%" alt="A MacBook above a PC in dark mode">
@@ -29,13 +29,17 @@ The pairing, nickname and screen position stay in place, even after restarting S
 
 The Windows tray and Mac menu bar show the same full-colour SkyGlide logo. A short pulse marks a switch. While one computer controls another, a blue dot means the pointer is on Windows and a coral dot means it is on macOS. The dot disappears on return.
 
-Both ends of a crossing use the destination colour. Windows gets a blue-violet wave and macOS gets coral-pink. A short trail follows up to 132 logical pixels of the latest motion, curls into an electrical loop around the pointer and breaks into arcs. The effect ends after 610 ms. The source includes four optional destination colour flags in the encrypted handoff so another computer can show the right colour on a return or onward crossing. No extra motion packets are sent.
+The light narrows to a point as you leave one screen and opens along your path on the next. **Windows stays blue-violet. macOS stays coral-red.** Reverse direction and the colours stay on their own screens. The top row shows a move from Windows to macOS. The bottom row shows the return.
+
+![Two crossings between a Mac on the left and a PC on the right, with a coral and blue arrow meeting at the edge](docs/images/trail.png)
+
+On arrival, a trail follows up to 132 logical pixels of motion, curls into an electrical loop around the pointer and breaks into arcs. It clears within 610 ms. The effect uses the existing pointer updates.
 
 Select a computer in Settings to see a spark travel between displays. Dragging, pausing, switching themes and toggling options give short visual feedback. System reduced motion disables the effects. Selecting a computer on the main panel still switches immediately without an arrival animation.
 
 <p align="center"><img src="docs/images/electric.png" width="75%" alt="The arrival trail curls around the pointer and breaks into arcs. Windows is shown above macOS."></p>
 
-*Illustration using the SkyGlide renderer and simulated pointer movement.*
+*SkyGlide rendered these illustrations with simulated pointer movement. [See four angled and curved approaches](docs/images/direction.png).*
 
 ### Have three or more computers?
 
@@ -47,8 +51,8 @@ I've tested SkyGlide on the two computers I have. I'd love help testing larger s
 
 Quit any running copy before using a standalone installer. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.16** and **Install 0.1.16 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.16/SkyGlide-0.1.16-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
-- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.16/SkyGlide-0.1.16-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
+- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.17** and **Install 0.1.17 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.17/SkyGlide-0.1.17-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.17/SkyGlide-0.1.17-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
 The in-app updater verifies an Ed25519 signature for each platform. The Windows preview has no Authenticode publisher certificate. The public Mac preview is ad hoc signed, the PKG is unsigned and neither is notarized by Apple. macOS may block the package or request fresh input permissions. Keep system protections enabled. If your Mac uses a locally certificate-signed build, keep the same identity when upgrading. Its updater will reject a replacement with an ad hoc signature.
 
@@ -62,13 +66,13 @@ The in-app updater verifies an Ed25519 signature for each platform. The Windows 
 
 Pair each additional computer directly with the computers whose mouse you want to use. The physical source chooses the route. Offline computers are skipped along the same row or column. Internal monitor seams, corners and active drags do not trigger a handoff.
 
-Release on a target to save. Press Esc while dragging or drop outside to cancel. In Settings, select a computer and use ← or → for horizontal movement or Shift + ↑ / ↓ to move above or below. The edge wave respects the system's reduced motion setting.
+Release on a target to save. Press Esc while dragging or drop outside to cancel. In Settings, select a computer and use ← or → for horizontal movement or Shift + ↑ / ↓ to move above or below. The edge animation respects the system's reduced motion setting.
 
 **On Windows, click the tray icon to open the panel and click it again to hide it.** SkyGlide keeps running. Magnetic layouts and right-click pause require 0.1.10 or later on each device. Vertical switching requires at least 0.1.8 on both computers and the arrival trail requires 0.1.9 or later. A vertical handoff to an older receiver can land in the middle of its screen. Use double Esc to return.
 
 ### Switching between a trackpad and a second mouse
 
-**Settings → Edge resistance** is on by default in builds from this source. With **Auto switch** on, touching a connected edge starts a small wave. Keep pushing outward for at least 180 ms to cross. You can keep moving diagonally while pushing. The pointer enters the other screen at the final position along the edge. Sliding parallel to the edge alone adds no pressure. The initial impact does not count toward the push. Pausing for 300 ms, backing away, clicking or scrolling clears it. Turn resistance off to switch immediately at the edge. Selecting a computer in the panel still switches directly.
+**Settings → Edge resistance** is on by default in builds from this source. With **Auto switch** on, touching a connected edge lights up the edge. Keep pushing outward for at least 180 ms to cross. You can keep moving diagonally while pushing. The pointer enters the other screen at the final position along the edge. Sliding parallel to the edge alone adds no pressure. The initial impact does not count toward the push. Pausing for 300 ms, backing away, clicking or scrolling clears it. Turn resistance off to switch immediately at the edge. Selecting a computer in the panel still switches directly.
 
 When several movements arrive together, SkyGlide processes each movement and displays the latest pointer position. Dragging keeps the full sequence.
 
@@ -116,7 +120,7 @@ The app does not keep a typing history, share clipboard contents or transfer scr
 
 ## How it works
 
-SkyGlide is written in Rust. Both systems use the same layout, input state machine and CPU renderer. The Windows app uses Win32 and raw mouse input. The Mac app uses AppKit and Core Graphics. The panel and the edge wave are drawn into small pixel buffers. A successful handoff waits for the destination to acknowledge control. Mouse movement, clicks and optional key events travel over the encrypted local connection.
+SkyGlide is written in Rust. Both systems use the same layout, input state machine and CPU renderer. The Windows app uses Win32 and raw mouse input. The Mac app uses AppKit and Core Graphics. The panel and the edge animation are drawn into small pixel buffers. A successful handoff waits for the destination to acknowledge control. Mouse movement, clicks and optional key events travel over the encrypted local connection.
 
 ## Build
 

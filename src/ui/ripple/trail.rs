@@ -1,6 +1,6 @@
-//! Direction samples for the seam wave. The moving light is in filament.rs. Store
+//! Direction samples for the opening arrow. The moving light is in filament.rs. Store
 //! relative positions for this animation only, sampled once per paint.
-use super::{ease_out, Axis, Motion, Ripple, DURATION, WAVE_SCALE};
+use super::{Axis, Motion, Ripple, DURATION};
 use crate::engine::Point;
 
 const LENGTH: f32 = 132.;
@@ -55,7 +55,7 @@ impl Trail {
 
     // At a bend the crest belongs on the section reached by the wave,
     // not on a straight shortcut to the newest pointer position.
-    fn axis_at(&self, fx: Ripple, distance: f32) -> Axis {
+    pub(super) fn axis_at(&self, fx: Ripple, distance: f32) -> Axis {
         debug_assert!(distance > 0.);
         let mut remaining = distance;
         let mut target = self.samples[self.last];
@@ -88,13 +88,6 @@ impl Trail {
         }
     }
 
-    fn directed(&self, fx: Ripple, now: f32, mut motion: Motion) -> Motion {
-        let depth = Ripple::arrival_depth(ease_out(now / DURATION), motion);
-        motion.axis = self.axis_at(fx, (depth + 1.1) * WAVE_SCALE);
-        motion.offset = 0.;
-        motion
-    }
-
     pub(super) fn frame(
         &mut self,
         fx: Ripple,
@@ -103,8 +96,12 @@ impl Trail {
         point: Point,
         motion: Motion,
     ) -> bool {
+        if !(0.0..DURATION).contains(&now) {
+            return false;
+        }
         self.sample(fx, now, point);
-        fx.release(buf, now, self.directed(fx, now, motion))
+        fx.arrow(buf, now * 1000., motion, 1., Some(self));
+        true
     }
 }
 
@@ -151,8 +148,8 @@ mod tests {
                         },
                     );
                     assert!((trail.length - 132.).abs() < 0.001);
-                    for time in [0.02, 0.25] {
-                        let axis = trail.directed(fx, time, Motion::default()).axis;
+                    for distance in [5., 63., 130.] {
+                        let axis = trail.axis_at(fx, distance);
                         let angle = axis.along.atan2(axis.inward).to_degrees();
                         assert!((angle - degrees).abs() < 0.01, "{angle} vs {degrees}");
                     }
@@ -205,10 +202,7 @@ mod tests {
                     axis: Axis::new(1., dy),
                     ..Motion::default()
                 };
-                let d = (Ripple::arrival_depth(ease_out(time / DURATION), motion) + 1.1)
-                    * fx.scale
-                    * WAVE_SCALE
-                    * motion.axis.inward;
+                let d = 18. * fx.scale * motion.axis.inward;
                 assert!(fx.release(&mut buf, time, motion));
                 let (w, h) = (fx.w as f32, fx.h as f32);
                 let sample = |s: f32| {
@@ -262,12 +256,10 @@ mod tests {
                 let b = point(48, 0);
                 trail.sample(fx, 0.030, a);
                 assert!(trail.frame(fx, &mut buf, 0.060, b, Motion::default()));
-                fx.release(
-                    &mut plain,
-                    0.060,
-                    trail.directed(fx, 0.060, Motion::default()),
-                );
-                assert_eq!(plain, buf);
+                fx.release(&mut plain, 0.060, Motion::default());
+                let (ox, oy) = fx.origin(fx.w / unit, fx.h / unit);
+                let at = (((a.y - oy) * fx.w + (a.x - ox)) * unit * 4 + 3) as usize;
+                assert!(buf[at] > plain[at], "arrow missed the measured bend");
                 let mut moving = fx.following();
                 let mut light = buffer(moving);
                 let mut thread = super::super::filament::Filament::new(fx.cue.point, side);
@@ -350,7 +342,7 @@ mod tests {
     #[test]
     #[ignore = "Offline synthetic diagonal and curve reference at 2x"]
     fn render_direction_sheet() {
-        let (w, h) = (1040usize, 400usize);
+        let (w, h) = (1040usize, 544usize);
         let mut page = vec![0u8; w * h * 3];
         for (case, degrees) in [-65_f32, -45., 30., 0.].into_iter().enumerate() {
             let fx = Ripple::mac(cue(Side::Left));
@@ -425,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Release build arrival renderer including wave and trail, without OS compositing"]
+    #[ignore = "Release build arrival renderer including arrow and trail, without OS compositing"]
     fn measure_arrival() {
         for fx in [
             Ripple::new(cue(Side::Right), 1.),

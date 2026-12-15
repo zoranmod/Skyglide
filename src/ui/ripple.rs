@@ -1,17 +1,20 @@
 //! A stationary seam surface and a small moving cursor surface. All distances here are logical
 //! pixels. Rendering never holds up the pointer or decides when to cross.
+mod arrow;
+#[cfg(test)]
+mod artwork;
 mod filament;
 mod trail;
-use super::anim::ease_out;
 use crate::engine::{Cue, Engine, Side};
 use std::time::Instant;
 use trail::Trail;
 
-pub const WIDTH: i32 = 96;
-pub const HEIGHT: i32 = 272;
-const WAVE_SCALE: f32 = 1.22;
-const ARRIVAL_DEPTH: i32 = 144; // room for the slanted crest on all four edges
-pub const DURATION: f32 = 0.32;
+// Both half-arrows can reach 130 points plus a halo. Leave room for the
+// signed tangent, wings and the 24-point contact offset on steep approaches.
+const DEPTH: i32 = 144;
+const SPAN: i32 = 432;
+const DURATION: f32 = 0.284;
+const CLOSE: f32 = 0.108;
 
 // Edge-relative axis, unit length on straight paths. Compress the normal component instead
 // of clipping a slope at steep angles. The tangent stays signed.
@@ -51,8 +54,8 @@ struct Motion {
     axis: Axis,
 }
 impl Motion {
-    fn depth(self) -> f32 {
-        17. + 8. * self.energy
+    fn reach(self) -> f32 {
+        114. + 16. * self.energy
     }
 
     fn step(&mut self, seconds: f32, distance: f32, dy: f32) {
@@ -76,7 +79,7 @@ pub struct Animation {
     motion: Motion,
     trail: Trail,
     follow: Option<Box<filament::Filament>>,
-    mac_color: bool,
+    instant_exit: bool,
     travel: u64,
     start: Instant,
     clock: Instant,
@@ -93,8 +96,9 @@ impl Animation {
             (cue, Some(0.12))
         };
         let mut motion = Motion::default();
+        let push = current.filter(|a| a.pressure.is_some() && a.cue.side == cue.side);
         if pressure.is_none() && !cue.arriving {
-            if let Some(a) = current.filter(|a| a.pressure.is_some() && a.cue.side == cue.side) {
+            if let Some(a) = push {
                 motion = a.motion;
                 // The release is already centered on the final point of contact.
                 motion.offset = 0.;
@@ -111,11 +115,7 @@ impl Animation {
             motion,
             trail: Trail::default(),
             follow: None,
-            mac_color: if cue.arriving {
-                cfg!(target_os = "macos")
-            } else {
-                engine.wave_mac
-            },
+            instant_exit: !cue.arriving && pressure.is_none() && push.is_none(),
             travel: engine.wave_sample(cue.side).0,
             start: now,
             clock: now,
@@ -131,14 +131,13 @@ impl Animation {
                 self.cue.point,
                 self.cue.side,
             ))),
-            mac_color: self.mac_color,
+            instant_exit: false,
             travel: 0,
             start: self.start,
             clock: self.start,
         })
     }
     pub fn surface(&self, mut fx: Ripple) -> Ripple {
-        fx.mac_color = self.mac_color;
         if self.follow.is_some() {
             fx = fx.following();
         }
@@ -180,6 +179,13 @@ impl Animation {
                 };
                 return self.trail.frame(*fx, buf, elapsed, point, self.motion);
             }
+            // No pressure preview when resistance is off. Show the final
+            // part of the approach without delaying the actual handoff.
+            let elapsed = if self.instant_exit {
+                elapsed * 1.65 - 0.084
+            } else {
+                elapsed
+            };
             return fx.release(buf, elapsed, self.motion);
         };
         let target = engine
@@ -209,11 +215,7 @@ pub struct Ripple {
 }
 impl Ripple {
     pub fn new(cue: Cue, scale: f32) -> Self {
-        let (depth, span) = if cue.arriving {
-            (ARRIVAL_DEPTH, ARRIVAL_DEPTH * 2)
-        } else {
-            (WIDTH, HEIGHT)
-        };
+        let (depth, span) = (DEPTH, SPAN);
         let (w, h) = if cue.side.vertical() {
             (span, depth)
         } else {
@@ -223,6 +225,8 @@ impl Ripple {
             cue,
             scale,
             pixels_per_coord: 1.,
+            // The edge belongs to this screen, including return crossings.
+            // Destination colour remains available to the tray status dot.
             mac_color: false,
             follow: None,
             w: (w as f32 * scale).round() as i32,
@@ -233,6 +237,7 @@ impl Ripple {
     pub fn mac(cue: Cue) -> Self {
         Self {
             pixels_per_coord: 2.,
+            mac_color: true,
             ..Self::new(cue, 2.)
         }
     }
@@ -268,138 +273,20 @@ impl Ripple {
         )
     }
 
-    fn arrival_depth(travel: f32, motion: Motion) -> f32 {
-        (41. + 9. * motion.energy) * travel
-    }
     fn release(self, buf: &mut [u8], seconds: f32, motion: Motion) -> bool {
-        if !(0.0..DURATION).contains(&seconds) {
+        if self.cue.arriving {
+            if !(0.0..DURATION).contains(&seconds) {
+                return false;
+            }
+        } else if !(-0.18..CLOSE).contains(&seconds) {
             return false;
         }
-        let t = seconds / DURATION;
-        let travel = ease_out(t);
-        let arrival = self.cue.arriving;
-        let energy = (1. - t * t) * (1. - t);
-        let radius = 35. + 47. * travel;
-        let depth = if arrival {
-            Self::arrival_depth(travel, motion)
-        } else {
-            let recoil = ((t - 0.2) * 1.25).max(0.);
-            // Damped rebound. A fast push compresses the crest farther
-            // and produces a stronger return after the tip breaks free.
-            motion.depth() * (1. - (5. * t).min(1.).powi(2))
-                + (15. + 10. * motion.energy) * (recoil * 9.).sin().max(0.) * (-3.2 * recoil).exp()
-        };
-        let flare = if arrival {
-            1. - travel
-        } else {
-            (1. - (t - 0.19).abs() * 4.).max(0.)
-        };
-        self.band(buf, travel, energy, radius, depth, flare, motion);
+        self.arrow(buf, seconds * 1000., motion, 1., None);
         true
     }
     fn press(self, buf: &mut [u8], strength: f32, motion: Motion) {
         let p = strength.clamp(0., 1.);
-        // At full pressure this is exactly the first outgoing ripple frame.
-        self.band(
-            buf,
-            0.,
-            p.sqrt(),
-            21. + 14. * p,
-            motion.depth() * p,
-            0.24 * p,
-            motion,
-        );
-    }
-    /// Premultiplied BGRA on the small seam surface. No per-frame allocations.
-    #[allow(clippy::too_many_arguments)]
-    fn band(
-        self,
-        buf: &mut [u8],
-        travel: f32,
-        energy: f32,
-        radius: f32,
-        depth: f32,
-        flare: f32,
-        motion: Motion,
-    ) {
-        let offset = motion.offset * (1. - travel);
-        let gain = 1.24 + 0.30 * motion.energy;
-        let vertical = self.cue.side.vertical();
-        let (w, h) = if vertical {
-            (self.h, self.w)
-        } else {
-            (self.w, self.h)
-        };
-        let step = 1. / (self.scale * WAVE_SCALE);
-        let w = w as usize;
-        let right = matches!(self.cue.side, Side::Right | Side::Bottom);
-        buf.fill(0);
-        // Project the wave's depth axis onto the measured direction. At
-        // grazing angles several samples land in one column. Keep the
-        // brightest instead of skipping the narrow crest between pixels.
-        let project = motion.axis.inward < step / 1.25;
-        let col_step = if project {
-            step
-        } else {
-            step / motion.axis.inward
-        };
-        let end = ((depth + 49.) / col_step).ceil() as usize;
-        for sample in 0..end {
-            let x = (sample as f32 + 0.5) * col_step;
-            let i = if project {
-                ((sample as f32 + 0.5) * motion.axis.inward) as usize
-            } else {
-                sample
-            };
-            if i >= w {
-                break;
-            }
-            let center = h as f32 * 0.5 + offset * self.scale + x * motion.axis.along / step;
-            let lo = (center - radius / step).floor().max(0.) as usize;
-            let hi = (center + radius / step).ceil().min(h as f32) as usize;
-            for j in lo..hi {
-                let y = (j as f32 + 0.5 - center) * step;
-                let d = y.abs() / radius;
-                if d >= 1. {
-                    continue;
-                }
-                let band = (1. - d * d).powi(2);
-                let a = band * energy * gain;
-                let x0 = 1.1 + depth * band.powi(3);
-                let inner = 1.1 + 0.35 * depth * band;
-                let spark = (1. - y.abs() / 8.).max(0.).powi(2) * flare;
-                let hue = (0.5 + y / 84.).clamp(0., 1.);
-                let dist = (x - x0).abs();
-                let core = (1. - dist / 1.8).max(0.);
-                let rim = (1. - (x - inner).abs() / 1.35).max(0.) * travel;
-                let halo = (1. - dist / 28.).max(0.).powi(3);
-                let trail = (1. - x / 47.).max(0.).powi(2) * spark;
-                let alpha = a
-                    * (0.68 * core
-                        + 0.4 * halo
-                        + 0.54 * rim
-                        + 0.18 * (1. - x / x0).max(0.)
-                        + 1.2 * trail);
-                let light = (core * 0.92 + rim * 0.6 + trail).min(1.);
-                let blue = 255. * alpha.min(1.);
-
-                let k = if right { w - 1 - i } else { i };
-                let pos = if vertical {
-                    k * h as usize + j
-                } else {
-                    j * w + k
-                } * 4;
-                if project && buf[pos + 3] >= blue as u8 {
-                    continue;
-                }
-                buf[pos..pos + 4].copy_from_slice(&super::electric::color(
-                    self.mac_color,
-                    hue,
-                    light,
-                    blue,
-                ));
-            }
-        }
+        self.arrow(buf, (p - 1.) * 180., motion, p, None);
     }
 }
 
@@ -408,14 +295,14 @@ mod tests {
     use super::*;
     use crate::engine::Point;
     #[test]
-    fn faster_push_bends_more_and_vertical_motion_settles() {
+    fn faster_push_reaches_farther_and_vertical_motion_settles() {
         let mut gentle = Motion::default();
         let mut fast = gentle;
         for _ in 0..6 {
             gentle.step(0.016, 1., 0.);
             fast.step(0.016, 22., -18.);
         }
-        assert!(fast.energy > gentle.energy && fast.depth() > gentle.depth());
+        assert!(fast.energy > gentle.energy && fast.reach() > gentle.reach());
         assert!((-18. ..-16.).contains(&fast.offset));
         fast.step(0., 1000., 0.);
         fast.step(0.016, 1e9, -1000.);
@@ -427,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn impulse_survives_the_transition_from_push_to_rebound() {
+    fn impulse_survives_the_transition_from_push_to_closing_arrow() {
         let fx = Ripple::new(
             Cue {
                 point: Point::default(),
@@ -455,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn pressure_grows_into_the_original_departure_without_a_flash() {
+    fn pressure_meets_the_closing_arrow_without_a_flash() {
         for side in [Side::Left, Side::Right] {
             for scale in [1., 1.25, 1.5, 2.] {
                 let fx = Ripple::new(
@@ -467,12 +354,14 @@ mod tests {
                     scale,
                 );
                 let mut buf = vec![0; (fx.w * fx.h * 4) as usize];
-                let mut energy = 0;
+                let mut edge = 0;
                 for p in [0.2, 0.5, 0.75, 1.] {
                     fx.press(&mut buf, p, Motion::default());
-                    let alpha: u64 = buf.as_chunks::<4>().0.iter().map(|px| px[3] as u64).sum();
-                    assert!(alpha > energy);
-                    energy = alpha;
+                    // The lit area shrinks. Check the rising intensity at the
+                    // seam rather than the integral over the old expanding wave.
+                    let peak = buf.as_chunks::<4>().0.iter().map(|px| px[3]).max().unwrap();
+                    assert!(peak >= edge && peak > 0);
+                    edge = peak;
                 }
                 let mut original = buf.clone();
                 assert!(fx.release(&mut original, 0., Motion::default()));
@@ -482,6 +371,77 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn colour_belongs_to_the_screen_on_both_halves_and_the_filament() {
+        for side in [Side::Left, Side::Top, Side::Right, Side::Bottom] {
+            for arriving in [false, true] {
+                let cue = Cue {
+                    side,
+                    arriving,
+                    point: Point::default(),
+                };
+                let pc = Ripple::new(cue, 2.);
+                let mac = Ripple::mac(cue);
+                assert!(!pc.following().mac_color && mac.following().mac_color);
+                let mut a = vec![0; (pc.w * pc.h * 4) as usize];
+                let mut b = a.clone();
+                let motion = Motion {
+                    axis: Axis::new(1., -0.65),
+                    ..Motion::default()
+                };
+                assert!(pc.release(&mut a, 0.044, motion));
+                assert!(mac.release(&mut b, 0.044, motion));
+                let mut tint = 0;
+                for (blue, red) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
+                    assert_eq!(blue[3], red[3]);
+                    assert_eq!(blue[0], blue[3]);
+                    assert_eq!(red[2], red[3]);
+                    if blue[0] > blue[2] && red[2] > red[0] {
+                        tint += 1
+                    }
+                }
+                assert!(tint > 100);
+            }
+        }
+    }
+
+    #[test]
+    fn wings_contract_then_unfold_without_a_second_rebound() {
+        for arriving in [false, true] {
+            let fx = Ripple::new(
+                Cue {
+                    side: Side::Left,
+                    arriving,
+                    point: Point::default(),
+                },
+                2.,
+            );
+            let mut buf = vec![0; (fx.w * fx.h * 4) as usize];
+            let mut reach = Vec::new();
+            for ms in [5., 36., 76.] {
+                assert!(fx.release(&mut buf, ms / 1000., Motion::default()));
+                let x = buf
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p[3] > 30)
+                    .map(|(i, _)| i % fx.w as usize)
+                    .max()
+                    .unwrap();
+                reach.push(x);
+            }
+            assert!(reach
+                .windows(2)
+                .all(|x| if arriving { x[0] < x[1] } else { x[0] > x[1] }));
+            assert!(!fx.release(
+                &mut buf,
+                if arriving { DURATION } else { CLOSE },
+                Motion::default()
+            ));
+        }
+    }
+
     #[test]
     fn bounded_mirrored_overlay_at_negative_origins() {
         for arriving in [false, true] {
@@ -498,7 +458,7 @@ mod tests {
                 },
                 1.25,
             );
-            let (depth, span) = if arriving { (180, 360) } else { (120, 340) };
+            let (depth, span) = (180, 540);
             assert_eq!((l.w, l.h), (depth, span));
             assert_eq!(l.origin(l.w, l.h), (-1920, 200 - span / 2));
             assert_eq!(r.origin(r.w, r.h), (-1919 - depth, 200 - span / 2));

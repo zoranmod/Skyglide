@@ -79,6 +79,14 @@ pub(super) fn color(mac: bool, hue: f32, light: f32, alpha: f32) -> [u8; 4] {
     let [b, g, r] = c.map(|v| (a * (v + (1. - v) * light.clamp(0., 1.))) as u8);
     [b, g, r, a as u8]
 }
+// An unclamped alpha can exceed 255 near a bright tip. A neighbouring
+// segment's dimmer halo must never paint over an already white core.
+pub(super) fn brightest(dst: &mut [u8], c: [u8; 4]) {
+    if dst[3] == 255 && dst[0].min(dst[2]) >= c[0].min(c[2]) {
+        return;
+    }
+    dst.copy_from_slice(&c);
+}
 pub(super) struct Brush<'a> {
     pub buf: &'a mut [u8],
     pub w: i32,
@@ -143,7 +151,7 @@ impl<'a> Brush<'a> {
                         *out = v + ((*out as u16 * inverse) / 255) as u8
                     }
                 } else {
-                    dst.copy_from_slice(&c)
+                    brightest(dst, c)
                 }
             }
         }

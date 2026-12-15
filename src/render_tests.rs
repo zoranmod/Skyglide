@@ -6,7 +6,7 @@ use crate::{
     ui::{anim, icons, Panel},
 };
 use std::{fs, path::Path};
-fn image(p: &tiny_skia::Pixmap) -> Vec<u8> {
+pub(crate) fn image(p: &tiny_skia::Pixmap) -> Vec<u8> {
     let mut bytes = p.data().to_vec();
     for q in bytes.chunks_exact_mut(4) {
         q.swap(0, 2);
@@ -541,7 +541,7 @@ fn preview() {
         }
     }
 }
-fn demo_layout(n: usize, theme: u8) -> App {
+pub(crate) fn demo_layout(n: usize, theme: u8) -> App {
     let mut a = example();
     a.cfg.theme = theme;
     a.cfg.keyboard = true;
