@@ -335,6 +335,62 @@ mod tests {
     use super::*;
     use crate::engine::Point;
     #[test]
+    fn held_arrow_keeps_its_slope_in_both_renderers() {
+        use crate::engine::{Route, Screen, Screens};
+        use std::time::Duration;
+        let route = Route {
+            me: [2; 32],
+            row: vec![[1; 32], [2; 32]],
+            macs: vec![],
+            cells: vec![],
+            auto: true,
+            edge_resistance: true,
+            keyboard: true,
+        };
+        for dy in [-6, 6] {
+            let mut e = Engine::new(Screens(vec![Screen {
+                x: 0,
+                y: 0,
+                w: 1600,
+                h: 900,
+            }]));
+            let t = Instant::now();
+            let p = Point { x: 0, y: 400 };
+            e.local_motion(&route, p, Point { x: -8, y: dy }, false, t);
+            let cue = e.pressure().unwrap().0;
+            let mut animations = [Ripple::new(cue, 1.), Ripple::mac(cue)]
+                .map(|fx| (fx, Animation::next(&mut e, None).unwrap()));
+            e.local_motion(
+                &route,
+                p,
+                Point { x: -1, y: 0 },
+                false,
+                t + Duration::from_millis(12),
+            );
+            e.tick(t + Duration::from_millis(750));
+            for (fx, animation) in &mut animations {
+                let mut buf = vec![0; (fx.w * fx.h * 4) as usize];
+                for age in [750, 1050] {
+                    animation.start = Instant::now() - Duration::from_millis(age);
+                    animation.clock = animation.start;
+                    assert!(animation.frame(fx, &mut buf, &e));
+                    // At depth 64 the centre of the light should be 48 units
+                    // above or below the contact, even while the pulse moves.
+                    let x = (64. * fx.scale) as i32;
+                    let (mut mass, mut moment) = (0., 0.);
+                    for y in 0..fx.h {
+                        let alpha = buf[((y * fx.w + x) * 4 + 3) as usize] as f32;
+                        mass += alpha;
+                        moment += alpha * (y - fx.h / 2) as f32;
+                    }
+                    let centre = moment / mass / fx.scale;
+                    assert!((centre + dy as f32 * 8.).abs() < 10., "centre {centre}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn equal_pressure_still_animates_and_keeps_the_anchor() {
         for side in [Side::Left, Side::Top, Side::Right, Side::Bottom] {
             let cue = Cue {

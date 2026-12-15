@@ -4,7 +4,7 @@
 
 Move your mouse past the edge of one computer and keep working on another. SkyGlide lives in the Windows system tray or macOS menu bar. It runs on your local network, with optional keyboard sharing and no account or cloud relay.
 
-**[Download the 0.1.18 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.18)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
+**[Download the 0.1.19 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.19)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
 
 ### A layout that fits your desk
 
@@ -51,8 +51,8 @@ I've tested SkyGlide on the two computers I have. I'd love help testing larger s
 
 Quit any running copy before using a standalone installer. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.18** and **Install 0.1.18 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.18/SkyGlide-0.1.18-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
-- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.18/SkyGlide-0.1.18-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
+- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.19** and **Install 0.1.19 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.19/SkyGlide-0.1.19-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.19/SkyGlide-0.1.19-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
 The in-app updater verifies an Ed25519 signature for each platform. The Windows preview has no Authenticode publisher certificate. The public Mac preview is ad hoc signed, the PKG is unsigned and neither is notarized by Apple. macOS may block the package or request fresh input permissions. Keep system protections enabled. If your Mac uses a locally certificate-signed build, keep the same identity when upgrading. Its updater will reject a replacement with an ad hoc signature.
 
@@ -72,7 +72,7 @@ Release on a target to save. Press Esc while dragging or drop outside to cancel.
 
 ### Switching between a trackpad and a second mouse
 
-**Settings → Edge resistance** is on by default in builds from this source. With **Auto switch** on, resting the pointer against a connected edge sends pulses of light along the arrow. Resting alone never starts a switch. Keep pushing outward for at least 180 ms to cross. You can keep moving diagonally while pushing. The pointer enters the other screen at the final position along the edge. Sliding parallel to the edge alone adds no pressure. The initial impact does not count toward the push. Pausing for 300 ms, backing away, clicking or scrolling clears the pressure. The light keeps moving during a pause at the edge. Turn resistance off to switch immediately at the edge. Selecting a computer in the panel still switches directly.
+**Settings → Edge resistance** is on by default in builds from this source. With **Auto switch** on, resting the pointer against a connected edge sends pulses of light along the arrow. Resting alone never starts a switch. Keep pushing outward for at least 180 ms to cross. You can keep moving diagonally while pushing. The pointer enters the other screen at the final position along the edge. Sliding parallel to the edge alone adds no pressure. The initial impact does not count toward the push. Pausing for 300 ms, backing away, clicking or scrolling clears the pressure. The light keeps moving during a pause at the edge. After a diagonal approach, the arrow holds its angle through small final nudges. Turn resistance off to switch immediately at the edge. Selecting a computer in the panel still switches directly.
 
 When several movements arrive together, SkyGlide processes each movement and displays the latest pointer position. Dragging keeps the full sequence.
 

@@ -1537,3 +1537,92 @@ fn first_frame_includes_motion_before_the_sampling_interval() {
     assert_eq!(e.wave_velocity, 0.);
     assert!((e.approach_speed() - 60. / 0.035).abs() < 0.1);
 }
+
+#[test]
+fn held_diagonal_ignores_a_tiny_straight_tail_on_every_edge() {
+    for (cell, edge, diagonal, tail) in [
+        (
+            Cell(-1, 0),
+            Point { x: 0, y: 400 },
+            Point { x: -8, y: 6 },
+            Point { x: -1, y: 0 },
+        ),
+        (
+            Cell(1, 0),
+            Point { x: 1599, y: 400 },
+            Point { x: 8, y: -6 },
+            Point { x: 1, y: 0 },
+        ),
+        (
+            Cell(0, -1),
+            Point { x: 500, y: 0 },
+            Point { x: -6, y: -8 },
+            Point { x: 0, y: -1 },
+        ),
+        (
+            Cell(0, 1),
+            Point { x: 500, y: 899 },
+            Point { x: 6, y: 8 },
+            Point { x: 0, y: 1 },
+        ),
+    ] {
+        let mut e = new();
+        let mut r = resistant(A);
+        r.cells = vec![Cell(0, 0), cell, Cell(2, 2)];
+        let t = Instant::now();
+        e.local_motion(&r, edge, diagonal, false, t);
+        let cue = e.pressure().unwrap().0;
+        let angle = e.wave_push(cue.side);
+        for i in 1..=3 {
+            e.local_motion(&r, edge, tail, false, t + Duration::from_millis(i * 9));
+        }
+        assert_eq!(e.wave_push(cue.side), angle);
+        assert_eq!(e.pressure().unwrap().1, 3. / PUSH_DISTANCE as f32);
+        e.tick(t + Duration::from_millis(500));
+        assert!(e.resting(cue) && !e.active() && e.out.is_empty());
+        assert_eq!(e.wave_push(cue.side), angle);
+        e.local_motion(&r, edge, tail, false, t + Duration::from_secs(1));
+        assert_eq!(e.wave_push(cue.side), angle);
+        assert_eq!(e.pressure().unwrap().1, 0.);
+        e.cancel_pressure();
+        e.local_motion(&r, edge, tail, false, t + Duration::from_millis(1005));
+        assert_eq!(e.wave_push(cue.side).1, 0.);
+    }
+}
+
+#[test]
+fn remote_held_diagonal_survives_a_clipped_final_sample_and_reacts_to_a_turn() {
+    let (mut a, mut b) = (new(), new());
+    let t = Instant::now();
+    let (r, other) = (resistant(A), route(B));
+    a.start(&r, B, None, Point::default(), t);
+    b.network(&other, A, sent(&mut a, B), t, true);
+    a.network(&r, B, sent(&mut b, A), t, true);
+    b.out.clear();
+    let send = |b: &mut Engine, x, y, ms| {
+        b.network(
+            &other,
+            A,
+            Msg::Input(1, Input::Move(x, y)),
+            t + Duration::from_millis(ms),
+            true,
+        )
+    };
+    send(&mut b, -791, 0, 100);
+    send(&mut b, -8, -6, 110);
+    send(&mut b, -1, 0, 116);
+    let cue = b.pressure().unwrap().0;
+    assert_eq!(b.wave_push(cue.side), (8., 6.));
+    send(&mut b, -1, 0, 119);
+    assert_eq!(b.wave_push(cue.side), (8., 6.));
+    send(&mut b, -3, 5, 122);
+    assert_eq!(b.wave_push(cue.side), (3., -5.));
+    for i in 1..=8 {
+        send(&mut b, -1, 0, 122 + i * 4);
+    }
+    assert_eq!(b.wave_push(cue.side).1, 0.);
+    assert!(!b
+        .out
+        .iter()
+        .any(|e| matches!(e, Effect::Send(_, Msg::Boundary(..)))));
+}

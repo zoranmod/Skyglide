@@ -302,6 +302,40 @@ enum Departure {
     Transit,
 }
 
+// A final one-axis mouse report can erase an entire diagonal, especially
+// when motion is rounded to whole points. Filter only the painted heading.
+// Raw motion still determines the edge, pressure, position and handoff.
+#[derive(Default)]
+struct WaveHeading {
+    diagonal: Option<(Instant, Point)>,
+    straight: u32,
+}
+impl WaveHeading {
+    fn sample(&mut self, delta: Point, now: Instant, held: bool) -> Point {
+        if delta.x != 0 && delta.y != 0 {
+            self.diagonal = Some((now, delta));
+            self.straight = 0;
+        } else if let Some((at, direction)) = self.diagonal {
+            let (step, previous) = if delta.x != 0 {
+                (delta.x, direction.x)
+            } else {
+                (delta.y, direction.y)
+            };
+            // Six consecutive units on one axis are a deliberate correction.
+            // A reversal or a new gesture must take effect immediately.
+            self.straight = self.straight.saturating_add(step.unsigned_abs());
+            if step.signum() == previous.signum()
+                && self.straight < 6
+                && (held || now.saturating_duration_since(at) < Duration::from_millis(48))
+            {
+                return direction;
+            }
+            self.diagonal = None;
+        }
+        delta
+    }
+}
+
 struct Pressure {
     cue: Cue, // Stable identity for one animation, even when the contact moves.
     contact: Point,
@@ -337,6 +371,7 @@ pub struct Engine {
     resting_edge: Option<Cue>,
     wave_point: Point,
     arrival_origin: Option<Point>,
+    wave_heading: WaveHeading,
     wave_push: Point,
     pub wave_mac: bool,
     mac_exits: [bool; 4],
@@ -389,6 +424,7 @@ impl Engine {
             resting_edge: None,
             wave_point: Point::default(),
             arrival_origin: None,
+            wave_heading: WaveHeading::default(),
             wave_push: Point::default(),
             wave_mac: false,
             mac_exits: [false; 4],
@@ -506,8 +542,11 @@ impl Engine {
         let [x, y] = [0, 1].map(|i| self.wave_travel[i].wrapping_sub(self.wave_base[i]) as f32);
         self.wave_velocity.max((x.hypot(y) / 0.035).min(6000.))
     }
+    fn sample_heading(&mut self, delta: Point, now: Instant) -> Point {
+        let held = self.resting_edge.take().is_some() || self.pressure.is_some();
+        self.wave_heading.sample(delta, now, held)
+    }
     fn sample_motion(&mut self, delta: Point, point: Point, now: Instant) {
-        self.resting_edge = None;
         for (sum, d) in self.wave_travel.iter_mut().zip([delta.x, delta.y]) {
             *sum = sum.wrapping_add(u64::from(d.unsigned_abs()))
         }
@@ -525,6 +564,7 @@ impl Engine {
         self.wave_point = point;
     }
     pub fn cancel_pressure(&mut self) {
+        self.wave_heading = WaveHeading::default();
         self.resting_edge = None;
         self.pressure = None;
         self.legacy_dx = 0;
@@ -846,9 +886,11 @@ impl Engine {
             .as_ref()
             .is_some_and(|p| now.saturating_duration_since(p.last) >= PUSH_IDLE)
         {
-            let resting = self.pressure().map(|(cue, _)| cue);
-            self.cancel_pressure();
-            self.resting_edge = resting;
+            // Expire the push, but preserve the visual heading through a
+            // small nudge at rest. Clicks, retreat and teardown reset both.
+            self.resting_edge = self.pressure().map(|(cue, _)| cue);
+            self.pressure = None;
+            self.legacy_dx = 0;
         }
         if (self.cursor_peer().is_some() && now.saturating_duration_since(self.last) >= TIMEOUT)
             || self
@@ -951,10 +993,11 @@ impl Engine {
                 delta.y = p.y - last.y
             }
         }
+        let heading = self.sample_heading(delta, now);
         if let Some(edge) = self.screens.edge(p, delta) {
             if let Some(next) = route.adjacent(route.me, edge.side) {
                 self.wave_mac = route.macs.contains(&next);
-                self.wave_push = delta;
+                self.wave_push = heading;
                 if route.edge_resistance
                     && !self.push(next, p, edge.side, edge.side.normal(delta), now)
                 {
@@ -1259,6 +1302,7 @@ impl Engine {
                 } else {
                     self.out.push(Effect::Move(q));
                 }
+                let heading = self.sample_heading(delta, now);
                 if self.held.is_empty() && self.auto {
                     if let Some(edge) = self.screens.edge(q, delta) {
                         let resist = if edge.side.vertical() {
@@ -1274,7 +1318,7 @@ impl Engine {
                             self.push_edges[usize::from(edge.side == Side::Right)]
                         };
                         self.wave_mac = self.mac_exits[edge.side as usize];
-                        self.wave_push = delta;
+                        self.wave_push = heading;
                         if resist && !self.push(id, q, edge.side, edge.side.normal(delta), now) {
                             return;
                         }
