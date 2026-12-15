@@ -9,12 +9,12 @@ use crate::engine::{Cue, Engine, Side};
 use std::time::Instant;
 use trail::Trail;
 
-// Both half-arrows can reach 130 points plus a halo. Leave room for the
+// Both half-arrows can reach 280 points plus a halo. Leave room for the
 // signed tangent, wings and the 24-point contact offset on steep approaches.
-const DEPTH: i32 = 144;
-const SPAN: i32 = 432;
-const DURATION: f32 = 0.284;
-const CLOSE: f32 = 0.108;
+const DEPTH: i32 = 304;
+const SPAN: i32 = 832;
+const DURATION: f32 = 0.324;
+const CLOSE: f32 = 0.130;
 
 // Edge-relative axis, unit length on straight paths. Compress the normal component instead
 // of clipping a slope at steep angles. The tangent stays signed.
@@ -49,13 +49,15 @@ impl Axis {
 #[derive(Clone, Copy, Default)]
 struct Motion {
     speed: f32,
+    // A clock independent of the transfer threshold, also used at rest.
+    contact_ms: Option<f32>,
     energy: f32,
     offset: f32,
     axis: Axis,
 }
 impl Motion {
     fn reach(self) -> f32 {
-        114. + 16. * self.energy
+        105. + 175. * self.energy
     }
 
     fn step(&mut self, seconds: f32, distance: f32, dy: f32) {
@@ -65,8 +67,8 @@ impl Motion {
         let velocity = (distance / seconds).min(2400.);
         let previous = self.speed;
         self.speed += (velocity - previous) * (1. - (-seconds / 0.035).exp());
-        let acceleration = ((self.speed - previous) / seconds / 18000.).clamp(0., 1.);
-        let impact = (self.speed / 1150. + 0.45 * acceleration).min(1.);
+        let acceleration = ((self.speed - previous) / seconds / 12000.).clamp(0., 1.);
+        let impact = ((self.speed - 100.) / 1400. + 0.14 * acceleration).clamp(0., 1.);
         let decay = if impact > self.energy { 0.023 } else { 0.095 };
         self.energy += (impact - self.energy) * (1. - (-seconds / decay).exp());
         self.offset += (dy.clamp(-24., 24.) - self.offset) * (1. - (-seconds / 0.028).exp());
@@ -80,7 +82,8 @@ pub struct Animation {
     trail: Trail,
     follow: Option<Box<filament::Filament>>,
     instant_exit: bool,
-    travel: u64,
+    travel: [u64; 2],
+    approach: f32,
     start: Instant,
     clock: Instant,
 }
@@ -102,6 +105,7 @@ impl Animation {
                 motion = a.motion;
                 // The release is already centered on the final point of contact.
                 motion.offset = 0.;
+                motion.contact_ms = None;
             }
         }
         if !cue.arriving {
@@ -116,7 +120,8 @@ impl Animation {
             trail: Trail::default(),
             follow: None,
             instant_exit: !cue.arriving && pressure.is_none() && push.is_none(),
-            travel: engine.wave_sample(cue.side).0,
+            travel: engine.wave_axes(),
+            approach: engine.approach_speed(),
             start: now,
             clock: now,
         })
@@ -132,7 +137,8 @@ impl Animation {
                 self.cue.side,
             ))),
             instant_exit: false,
-            travel: 0,
+            travel: self.travel,
+            approach: self.approach,
             start: self.start,
             clock: self.start,
         })
@@ -143,34 +149,54 @@ impl Animation {
         }
         fx
     }
+    pub fn restful_frame_pending(&self, engine: &Engine) -> bool {
+        self.pressure.is_some() && engine.resting(self.cue) && self.clock.elapsed().as_millis() < 38
+    }
     pub fn frame(&mut self, fx: &mut Ripple, buf: &mut [u8], engine: &Engine) -> bool {
         let now = Instant::now();
         let dt = now.duration_since(self.clock).as_secs_f32();
         let elapsed = now.duration_since(self.start).as_secs_f32();
         self.clock = now;
+        if self.pressure.is_some() {
+            let (n, tangent) = engine.wave_push(self.cue.side);
+            self.motion.axis = Axis::new(n, tangent);
+            if let Some(point) = engine.pressure_contact(self.cue) {
+                fx.cue.point = point;
+            }
+        }
+        let travel = engine.wave_axes();
+        let factor = fx.pixels_per_coord / fx.scale;
+        if self.approach > 0. {
+            self.motion.speed = self.approach * factor;
+            self.motion.energy = self
+                .motion
+                .energy
+                .max(((self.motion.speed - 100.) / 1400.).clamp(0., 1.));
+            self.approach = 0.;
+        }
+        if self.pressure.is_some() || self.cue.arriving {
+            let [x, y] = [0, 1].map(|i| travel[i].wrapping_sub(self.travel[i]) as f32 * factor);
+            let prior = self.motion.energy;
+            let shift = if self.cue.arriving {
+                0.
+            } else {
+                engine
+                    .wave_sample(self.cue.side)
+                    .1
+                    .saturating_sub(self.cue.side.along(fx.cue.point)) as f32
+                    * factor
+            };
+            self.motion.step(dt, x.hypot(y), shift);
+            if self.cue.arriving || elapsed < 0.09 {
+                self.motion.energy = self.motion.energy.max(prior)
+            }
+            self.travel = travel;
+        }
         if let Some(f) = &mut self.follow {
+            f.limit = 74. + 146. * self.motion.energy;
             return engine
                 .arrival_point()
                 .is_some_and(|p| f.frame(fx, buf, elapsed * 1000., p));
-        }
-        let (travel, y) = engine.wave_sample(self.cue.side);
-        if self.pressure.is_some() || self.cue.arriving {
-            let delta = travel.wrapping_sub(self.travel) as f32;
-            let dy = if self.cue.arriving {
-                0.
-            } else {
-                let (n, tangent) = engine.wave_push(self.cue.side);
-                self.motion.axis = Axis::new(n, tangent);
-                // Move the existing small surface with the push. Only the
-                // short slide since the last outward sample needs easing.
-                if let Some(point) = engine.pressure_contact(self.cue) {
-                    fx.cue.point = point;
-                }
-                y.saturating_sub(self.cue.side.along(fx.cue.point)) as f32 * fx.pixels_per_coord
-                    / fx.scale
-            };
-            self.motion.step(dt, delta, dy);
-            self.travel = travel;
         }
         let Some(strength) = &mut self.pressure else {
             if self.cue.arriving {
@@ -188,16 +214,24 @@ impl Animation {
             };
             return fx.release(buf, elapsed, self.motion);
         };
+        let resting = engine.resting(self.cue);
+        self.motion.contact_ms = Some(elapsed * 1000.);
         let target = engine
             .pressure()
             .filter(|(cue, _)| *cue == self.cue)
-            .map_or(0., |(_, fraction)| 0.23 + 0.77 * fraction);
+            .map_or(if resting { 0.34 } else { 0. }, |(_, fraction)| {
+                0.48 + 0.52 * fraction
+            });
         let tau = if target == 0. { 0.036 } else { 0.018 };
         *strength += (target - *strength) * (1. - (-dt / tau).exp());
         if *strength < 0.01 {
             return false;
         }
-        fx.press(buf, *strength, self.motion);
+        let mut visual = self.motion;
+        if target > 0. && target <= 0.48 {
+            visual.energy = visual.energy.max(0.24)
+        }
+        fx.press(buf, *strength, visual);
         true
     }
 }
@@ -286,7 +320,13 @@ impl Ripple {
     }
     fn press(self, buf: &mut [u8], strength: f32, motion: Motion) {
         let p = strength.clamp(0., 1.);
-        self.arrow(buf, (p - 1.) * 180., motion, p, None);
+        let progress = ((p - 0.48) / 0.52).clamp(0., 1.);
+        let intensity = if p < 0.48 {
+            p * 1.65
+        } else {
+            0.792 + 0.208 * progress
+        };
+        self.arrow(buf, (progress - 1.) * 180., motion, intensity, None);
     }
 }
 
@@ -294,6 +334,66 @@ impl Ripple {
 mod tests {
     use super::*;
     use crate::engine::Point;
+    #[test]
+    fn equal_pressure_still_animates_and_keeps_the_anchor() {
+        for side in [Side::Left, Side::Top, Side::Right, Side::Bottom] {
+            let cue = Cue {
+                point: Point::default(),
+                side,
+                arriving: false,
+            };
+            for fx in [Ripple::new(cue, 1.), Ripple::mac(cue)] {
+                let mut a = vec![0; (fx.w * fx.h * 4) as usize];
+                let mut b = a.clone();
+                let draw = |buf: &mut [u8], age| {
+                    fx.press(
+                        buf,
+                        0.34,
+                        Motion {
+                            contact_ms: Some(age),
+                            energy: 0.24,
+                            ..Motion::default()
+                        },
+                    )
+                };
+                draw(&mut a, 950.);
+                draw(&mut b, 1095.);
+                let change = a
+                    .iter()
+                    .zip(&b)
+                    .filter(|(x, y)| x.abs_diff(**y) > 12)
+                    .count();
+                assert!(change > 100);
+                let (x, y) = match side {
+                    Side::Left => (0, fx.h / 2),
+                    Side::Right => (fx.w - 1, fx.h / 2),
+                    Side::Top => (fx.w / 2, 0),
+                    Side::Bottom => (fx.w / 2, fx.h - 1),
+                };
+                let i = ((y * fx.w + x) * 4 + 3) as usize;
+                assert!(a[i] > 50 && b[i] > 50);
+            }
+        }
+    }
+    #[test]
+    fn filtered_reach_scales_with_speed_and_positive_acceleration() {
+        let run = |speed: f32, dt: f32| {
+            let mut m = Motion::default();
+            for _ in 0..(0.6 / dt) as u32 {
+                m.step(dt, speed * dt, 0.)
+            }
+            m
+        };
+        for dt in [1. / 60., 1. / 120.] {
+            let slow = run(150., dt);
+            let fast = run(1650., dt);
+            assert!((slow.reach() - 111.).abs() < 2.);
+            assert!(fast.reach() > 278.);
+            let mut ramp = run(200., dt);
+            ramp.step(dt, 1600. * dt, 0.);
+            assert!(ramp.energy > slow.energy);
+        }
+    }
     #[test]
     fn faster_push_reaches_farther_and_vertical_motion_settles() {
         let mut gentle = Motion::default();
@@ -458,7 +558,7 @@ mod tests {
                 },
                 1.25,
             );
-            let (depth, span) = (180, 540);
+            let (depth, span) = (380, 1040);
             assert_eq!((l.w, l.h), (depth, span));
             assert_eq!(l.origin(l.w, l.h), (-1920, 200 - span / 2));
             assert_eq!(r.origin(r.w, r.h), (-1919 - depth, 200 - span / 2));

@@ -1,7 +1,7 @@
 //! A single outline pinches at the seam and opens on the next computer.
 //! Work in edge coordinates so mirrored and rotated screens share the same samples.
 use super::{Motion, Ripple, Side, Trail};
-use crate::ui::electric::{brightest, color, smooth, V};
+use crate::ui::electric::{brightest, color, flicker, smooth, V};
 
 #[derive(Clone, Copy)]
 struct Knot {
@@ -87,34 +87,46 @@ impl Ripple {
     ) {
         buf.fill(0);
         let opening = self.cue.arriving;
+        let e = motion.energy;
+        let contact = motion.contact_ms;
+        let age = contact.unwrap_or(ms + 180.);
+        let beat = age / 440. + age.min(780.) / 940.;
+        let phase = beat * std::f32::consts::TAU;
+        let breath = phase.sin();
+        let expand = 185. - 80. * e;
         let p = if opening {
-            1. - (ms / 166.).clamp(0., 1.)
+            1. - (ms / expand).clamp(0., 1.)
         } else {
-            ((ms + 180.) / 288.).clamp(0., 1.)
+            ((ms + 180.) / 310.).clamp(0., 1.)
         };
         let gain = strength
             * if opening {
-                1. - smooth((ms - 119.) / 165.)
+                1. - smooth((ms - 145.) / 179.)
             } else {
-                1. - smooth((ms - 42.) / 66.)
+                1. - smooth((ms - 56.) / 74.)
             };
         if gain <= 0. {
             return;
         }
-        let length = motion.reach() * (1. - p.powf(2.65));
-        let width = 54. * (1. - p.powf(1.55));
-        let height = 64. * (1. - p.powf(1.85));
-        let crest = if opening {
-            0.04 + 0.82 * (ms / 172.).min(1.)
-        } else {
-            0.89 - 0.97 * p
-        };
-        let handoff = if opening {
-            1. - smooth((ms - 52.) / 84.)
+        // The wings and travelling current keep moving with a motionless pointer.
+        let shell = if contact.is_some() {
+            0.58 + 0.42 * (1. - (1. - (age / 95.).min(1.)).powi(3))
         } else {
             1.
         };
-        let pulse = (-(ms / 38.).powi(2)).exp();
+        let length = motion.reach() * (1. - p.powf(2.65)) * shell;
+        let width = (41. + 46. * e) * (1. - p.powf(1.55)) * shell * (1. + 0.084 * breath);
+        let height = (63. + 40. * e) * (1. - p.powf(1.85)) * shell;
+        let handoff = if opening {
+            1. - smooth((ms - 65.) / 84.)
+        } else {
+            1.
+        };
+        let pulse = if contact.is_some() {
+            0.5 + 0.5 * phase.cos()
+        } else {
+            (-(ms / 38.).powi(2)).exp()
+        };
         let center = |d: f32| {
             let axis = path
                 .filter(|_| d > 0.)
@@ -132,27 +144,43 @@ impl Ripple {
             p: V(0., 0.),
             power: 0.,
             tint: 0.,
-        }; 7];
+        }; 9];
         for i in 0..=segments {
             let u = i as f32 / segments as f32;
-            let bright = (1. - (u - crest).abs() / 0.24).max(0.).powi(2);
+
             let fade = if opening {
-                1. - smooth((ms - 112. - 104. * u) / 66.)
+                1. - smooth((ms - 114. - 121. * u) / 88.)
             } else {
                 1.
             };
-            let amp =
-                fade * (1. - smooth((u - 0.48) / 0.52)) * (0.68 + 0.28 * (1. - u) + 0.62 * bright);
-            let bend = width * u.powf(1.74);
+            let tail = fade * (1. - smooth((u - 0.57) / 0.43));
+            let bend = width
+                * (u.powf(1.64)
+                    + 0.052 * (std::f32::consts::PI * u).sin() * (phase * 1.23 + 5. * u).sin());
             let axis = center(length * u);
             let inner = center(length * u * 0.84);
             let mut stroke = |key: usize, k: Knot, weight, halo| {
-                if i > 0 {
+                if i > 0 || (key >= 7 && previous[key].power > 0.) {
                     canvas.line(previous[key], k, weight, halo);
                 }
                 previous[key] = k;
             };
             for (j, sign) in [-1., 1.].into_iter().enumerate() {
+                let delay = 0.13 * j as f32;
+                let cycle = (beat - delay).rem_euclid(1.);
+                let crest = if contact.is_some() {
+                    1.02 - cycle * 1.22
+                } else if opening {
+                    -0.06 + 1.15 * (ms / (expand + 65.) - delay * 0.52).clamp(0., 1.)
+                } else {
+                    0.20 - 0.96 * (ms / 130.) - delay * 0.48
+                };
+                let bright = (-((u - crest) / 0.105).powi(2)).exp();
+                let amp = tail
+                    * (0.72 - 0.26 * u
+                        + 0.91 * bright
+                        + 0.15 * (14. * u + if opening { -1. } else { 1. } * age * 0.031).cos());
+
                 stroke(
                     j,
                     Knot {
@@ -160,8 +188,8 @@ impl Ripple {
                         power: amp,
                         tint: sign * (9. + 33. * u),
                     },
-                    0.84,
-                    19.,
+                    1.03 + 0.19 * e,
+                    18.,
                 );
                 stroke(
                     j + 2,
@@ -170,11 +198,47 @@ impl Ripple {
                         power: amp * 0.65,
                         tint: sign * (7. + 21. * u),
                     },
-                    0.57,
+                    0.68,
                     14.,
                 );
+                // Short electrical links between the two strands, only at the travelling crest.
+                if i == 0 && (0.08..0.88).contains(&crest) {
+                    let a = crest.clamp(0.13, 0.72);
+                    let power = smooth((crest - 0.08) / 0.21)
+                        * (1. - smooth((crest - 0.66) / 0.22))
+                        * if opening {
+                            1. - smooth((ms - 144.) / 108.)
+                        } else {
+                            1.
+                        };
+
+                    for k in 0..=10 {
+                        let f = k as f32 / 10.;
+                        let v = a + 0.145 * f;
+                        let drift = (std::f32::consts::PI * f).sin()
+                            * (2.6 * flicker(k * 81 + sign as i32, age, 53.)
+                                + 1.1 * (8. * k as f32 + age * 0.063).sin());
+                        let offset = width
+                            * (v.powf(1.64)
+                                + 0.052
+                                    * (std::f32::consts::PI * v).sin()
+                                    * (phase * 1.23 + 5. * v).sin());
+                        let node = Knot {
+                            p: center(length * v * (1. - 0.14 * f))
+                                + V(0., sign * offset * (1. - 0.55 * f) + drift),
+                            power,
+                            tint: sign * 35.,
+                        };
+                        stroke(j + 7, node, 0.54, 12.);
+                    }
+                }
                 if !opening {
-                    let spark = (1. - (u - (0.90 - p * 0.85)).abs() / 0.22).max(0.).powi(2);
+                    let at = if contact.is_some() {
+                        1. - cycle
+                    } else {
+                        0.94 - 0.94 * p
+                    };
+                    let spark = (-((u - at) / 0.16).powi(2)).exp();
                     stroke(
                         j + 4,
                         Knot {

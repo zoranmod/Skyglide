@@ -1485,3 +1485,55 @@ fn pressure_and_release_keep_the_destination_color() {
         assert_eq!(source.wave_mac, mac);
     }
 }
+#[test]
+fn resting_light_never_keeps_pressure_or_switches_on_a_timer() {
+    let mut pc = new();
+    let r = resistant(B);
+    let edge = Point { x: 0, y: 400 };
+    let at = Instant::now();
+    pc.local_move(&r, edge, -8, false, at);
+    let cue = pc.pressure().unwrap().0;
+    pc.tick(at + PUSH_IDLE);
+    assert!(pc.resting(cue) && pc.pressure().is_none());
+    pc.tick(at + Duration::from_secs(10));
+    assert!(pc.resting(cue) && !pc.active() && pc.cue.is_none());
+    pc.local_move(&r, edge, -150, false, at + Duration::from_secs(11));
+    assert!(!pc.resting(cue) && pc.pressure().unwrap().1 == 0.);
+    pc.tick(at + Duration::from_secs(12));
+    pc.local_move(
+        &r,
+        Point { x: 12, ..edge },
+        12,
+        false,
+        at + Duration::from_secs(13),
+    );
+    assert!(!pc.resting(cue) && pc.pressure().is_none());
+}
+#[test]
+fn visual_speed_uses_both_axes_and_accepts_batched_motion() {
+    let mut e = new();
+    let at = Instant::now();
+    for i in 1..20 {
+        e.sample_motion(
+            Point { x: 6, y: 8 },
+            Point::default(),
+            at + Duration::from_millis(10 * i),
+        );
+    }
+    assert!((e.approach_speed() - 1000.).abs() < 10.);
+    e.sample_motion(
+        Point { x: 1, y: 0 },
+        Point::default(),
+        at + Duration::from_secs(1),
+    );
+    assert!(e.approach_speed() < 40.);
+}
+
+#[test]
+fn first_frame_includes_motion_before_the_sampling_interval() {
+    let mut e = new();
+    let at = e.wave_start;
+    e.sample_motion(Point { x: 36, y: 48 }, Point::default(), at);
+    assert_eq!(e.wave_velocity, 0.);
+    assert!((e.approach_speed() - 60. / 0.035).abs() < 0.1);
+}

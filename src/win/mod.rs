@@ -169,6 +169,9 @@ impl Pulse {
         Some(pulse)
     }
     fn frame(&mut self, engine: &crate::engine::Engine) -> bool {
+        if self.animation.restful_frame_pending(engine) {
+            return true;
+        }
         if !self
             .animation
             .frame(&mut self.fx, self.layer.bytes(), engine)

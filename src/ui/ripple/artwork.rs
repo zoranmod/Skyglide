@@ -58,7 +58,7 @@ fn crossing(p: &mut Pixmap, x: i32, y: i32, to_mac: bool, scale: f32, slope: f32
             let mut f = filament::Filament::new(cue.point, cue.side);
             for i in 1..=8 {
                 let t = ms * i as f32 / 8.;
-                let d = scale * 1.6 * t;
+                let d = scale * 2.4 * t;
                 let pt = Point {
                     x: sign * (d * motion.axis.inward).round() as i32,
                     y: (d * motion.axis.along).round() as i32,
@@ -115,7 +115,7 @@ fn arrow_artwork() {
             720,
             y,
             to_mac,
-            5.0,
+            2.2,
             if to_mac { -0.30 } else { 0.30 },
         );
         label(&mut p, 58, y - 44, "macOS", 2.35, 0xff9a9b);
@@ -145,7 +145,7 @@ fn arrow_artwork() {
     label(&mut p, 87, 202, "One mouse.", 5.0, 0xf9fbff);
     label(&mut p, 87, 305, "Two computers.", 5.0, 0x86c9ff);
     draw::fill_rect(&mut p.as_mut(), 437., 476., 3., 300., 0xa7afdc, 50);
-    crossing(&mut p, 438, 626, true, 4.3, -0.32);
+    crossing(&mut p, 438, 626, true, 1.95, -0.32);
     label(&mut p, 88, 778, "macOS", 1.9, 0xff9a9b);
     label(&mut p, 628, 778, "Windows", 1.9, 0x88c6ff);
     let a = demo_layout(2, 1);

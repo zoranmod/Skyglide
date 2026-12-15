@@ -127,6 +127,9 @@ impl Pulse {
         })
     }
     fn frame(&mut self, engine: &crate::engine::Engine) -> bool {
+        if self.animation.restful_frame_pending(engine) {
+            return true;
+        }
         let previous = self.fx.origin(self.fx.w / 2, self.fx.h / 2);
         if !self
             .animation

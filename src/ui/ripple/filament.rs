@@ -5,7 +5,7 @@ use crate::engine::Point;
 use crate::ui::electric::{flicker, smooth, voltage, Brush, V};
 use std::f32::consts::{PI, TAU};
 
-pub(super) const SIZE: i32 = 184;
+pub(super) const SIZE: i32 = 276;
 const BURST: f32 = 390.;
 pub(super) struct Filament {
     path: [V; 64],
@@ -13,6 +13,7 @@ pub(super) struct Filament {
     anchor: Point,
     dir: V,
     frozen: bool,
+    pub(super) limit: f32,
 }
 impl Filament {
     pub fn new(p: Point, side: Side) -> Self {
@@ -28,6 +29,7 @@ impl Filament {
             anchor: p,
             dir,
             frozen: false,
+            limit: 132.,
         }
     }
     fn sample(&mut self, point: Point, factor: f32) {
@@ -52,8 +54,8 @@ impl Filament {
                 direction = Some(at(32.))
             }
             keep += 1;
-            if length + step >= 132. {
-                *p = at(132.);
+            if length + step >= self.limit {
+                *p = at(self.limit);
                 break;
             }
             prev = *p;

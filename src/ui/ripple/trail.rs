@@ -3,7 +3,7 @@
 use super::{Axis, Motion, Ripple, DURATION};
 use crate::engine::Point;
 
-const LENGTH: f32 = 132.;
+const LENGTH: f32 = 280.;
 const WINDOW: f32 = 0.210;
 
 #[derive(Clone, Copy, Default)]
@@ -147,7 +147,7 @@ mod tests {
                             y: start.y + dy,
                         },
                     );
-                    assert!((trail.length - 132.).abs() < 0.001);
+                    assert!((trail.length - LENGTH).abs() < 0.001);
                     for distance in [5., 63., 130.] {
                         let axis = trail.axis_at(fx, distance);
                         let angle = axis.along.atan2(axis.inward).to_degrees();
@@ -312,8 +312,8 @@ mod tests {
             },
         );
         assert_eq!(t.length, LENGTH);
-        assert!((t.samples[1].x - 79.2).abs() < 0.001);
-        assert!((t.samples[1].y + 105.6).abs() < 0.001);
+        assert!((t.samples[1].x - 168.).abs() < 0.001);
+        assert!((t.samples[1].y + 224.).abs() < 0.001);
         t.sample(fx, 0.02, edge);
         assert_eq!(t.last, 1);
         let mut late = Trail::default();
@@ -342,7 +342,7 @@ mod tests {
     #[test]
     #[ignore = "Offline synthetic diagonal and curve reference at 2x"]
     fn render_direction_sheet() {
-        let (w, h) = (1040usize, 544usize);
+        let (w, h) = (2432usize, 832usize);
         let mut page = vec![0u8; w * h * 3];
         for (case, degrees) in [-65_f32, -45., 30., 0.].into_iter().enumerate() {
             let fx = Ripple::mac(cue(Side::Left));
@@ -388,8 +388,8 @@ mod tests {
                 }
             }
             for row in 0..h {
-                for col in 0..260 {
-                    let dst = (row * w + case * 260 + col) * 3;
+                for col in 0..608 {
+                    let dst = (row * w + case * 608 + col) * 3;
                     let base = if col == 0 {
                         [73, 96, 148]
                     } else {
@@ -449,6 +449,7 @@ mod tests {
                     } else if fx.cue.side == Side::Top {
                         p.x += d / 2;
                     }
+                    thread.limit = 220.;
                     thread.frame(
                         &mut moving,
                         std::hint::black_box(&mut light),
@@ -460,7 +461,10 @@ mod tests {
                         std::hint::black_box(&mut buf),
                         i as f32 / 60.,
                         p,
-                        Motion::default(),
+                        Motion {
+                            energy: 1.,
+                            ..Motion::default()
+                        },
                     );
                 }
             }

@@ -330,6 +330,11 @@ pub struct Engine {
     // Visual sampling only. Count relative travel even after the OS clamps
     // the absolute position. No velocity or animation state on the wire.
     wave_travel: [u64; 2],
+    // A short visual speed estimate only. A resting glow cannot complete a push.
+    wave_start: Instant,
+    wave_base: [u64; 2],
+    wave_velocity: f32,
+    resting_edge: Option<Cue>,
     wave_point: Point,
     arrival_origin: Option<Point>,
     wave_push: Point,
@@ -378,6 +383,10 @@ impl Engine {
         Self {
             cue: None,
             wave_travel: [0; 2],
+            wave_start: now,
+            wave_base: [0; 2],
+            wave_velocity: 0.,
+            resting_edge: None,
             wave_point: Point::default(),
             arrival_origin: None,
             wave_push: Point::default(),
@@ -486,13 +495,37 @@ impl Engine {
             -(side.along(self.wave_push) as f32),
         )
     }
-    fn sample_motion(&mut self, delta: Point, point: Point) {
+    pub fn wave_axes(&self) -> [u64; 2] {
+        self.wave_travel
+    }
+    pub fn resting(&self, cue: Cue) -> bool {
+        self.resting_edge == Some(cue) && !self.hidden()
+    }
+    pub fn approach_speed(&self) -> f32 {
+        // Include travel received before the first 8 ms sample completes.
+        let [x, y] = [0, 1].map(|i| self.wave_travel[i].wrapping_sub(self.wave_base[i]) as f32);
+        self.wave_velocity.max((x.hypot(y) / 0.035).min(6000.))
+    }
+    fn sample_motion(&mut self, delta: Point, point: Point, now: Instant) {
+        self.resting_edge = None;
         for (sum, d) in self.wave_travel.iter_mut().zip([delta.x, delta.y]) {
             *sum = sum.wrapping_add(u64::from(d.unsigned_abs()))
+        }
+        let dt = now.saturating_duration_since(self.wave_start).as_secs_f32();
+        if dt >= 0.008 {
+            let [x, y] = [0, 1].map(|i| self.wave_travel[i].wrapping_sub(self.wave_base[i]) as f32);
+            if dt > 0.09 {
+                self.wave_velocity = 0.;
+            }
+            let measured = (x.hypot(y) / dt.min(0.035)).min(6000.);
+            self.wave_velocity += (measured - self.wave_velocity) * (dt / 0.035).min(1.);
+            self.wave_base = self.wave_travel;
+            self.wave_start = now;
         }
         self.wave_point = point;
     }
     pub fn cancel_pressure(&mut self) {
+        self.resting_edge = None;
         self.pressure = None;
         self.legacy_dx = 0;
     }
@@ -689,6 +722,9 @@ impl Engine {
         } else {
             point.x = edge.side.border(r)
         }
+        self.wave_velocity = 0.;
+        self.wave_base = self.wave_travel;
+        self.wave_start = Instant::now();
         self.wave_point = entry;
         self.arrival_origin = Some(entry);
         self.cue = Some(Cue {
@@ -810,7 +846,9 @@ impl Engine {
             .as_ref()
             .is_some_and(|p| now.saturating_duration_since(p.last) >= PUSH_IDLE)
         {
+            let resting = self.pressure().map(|(cue, _)| cue);
             self.cancel_pressure();
+            self.resting_edge = resting;
         }
         if (self.cursor_peer().is_some() && now.saturating_duration_since(self.last) >= TIMEOUT)
             || self
@@ -898,7 +936,7 @@ impl Engine {
         // A proposed hook location may overshoot the desktop. Always use
         // the same physical edge as the clipped cursor in a raw mouse event.
         let p = self.screens.nearest(p).near(p);
-        self.sample_motion(delta, p);
+        self.sample_motion(delta, p, now);
         self.last_motion = Some(now);
         let last = self.last_local.replace(p);
         if !route.auto || drag || now < self.blocked_until {
@@ -1206,7 +1244,7 @@ impl Engine {
                     x: dx as i32,
                     y: dy as i32,
                 };
-                self.sample_motion(delta, q);
+                self.sample_motion(delta, q, now);
                 self.cursor = q;
                 if self
                     .boundary
