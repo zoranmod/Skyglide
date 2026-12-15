@@ -207,6 +207,10 @@ pub enum Msg {
         // treats vertical arrival as manual entry at screen centre.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         vertical: Option<Vertical>,
+        // Cosmetic only. The source knows the next destination even if two
+        // receivers are not paired with one another. No names or addresses.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mac_exits: Option<[bool; 4]>,
     },
     Ready(u64),
     ReadyWithHandoff(u64),
@@ -242,6 +246,7 @@ pub enum Role {
 pub struct Route {
     pub me: Id,
     pub row: Vec<Id>,
+    pub macs: Vec<Id>,
     pub cells: Vec<Cell>,
     pub auto: bool,
     pub edge_resistance: bool,
@@ -328,6 +333,8 @@ pub struct Engine {
     wave_point: Point,
     arrival_origin: Option<Point>,
     wave_push: Point,
+    pub wave_mac: bool,
+    mac_exits: [bool; 4],
     vertical: Option<Vertical>,
     pressure: Option<Pressure>,
     push_edges: [bool; 2],
@@ -374,6 +381,8 @@ impl Engine {
             wave_point: Point::default(),
             arrival_origin: None,
             wave_push: Point::default(),
+            wave_mac: false,
+            mac_exits: [false; 4],
             vertical: None,
             pressure: None,
             push_edges: [false; 2],
@@ -460,7 +469,7 @@ impl Engine {
         (self.arrival_origin.is_some() && !self.hidden()).then_some(self.wave_point)
     }
     // Project motion onto the seam without including the four-coordinate
-    // cursor placement inset in either the trail or the angle of the wave.
+    // cursor placement inset in the angle of the wave. The filament uses the real tip.
     pub fn arrival_path_point(&self, seam: Point) -> Option<Point> {
         let p = self.arrival_point()?;
         let start = self.arrival_origin?;
@@ -781,6 +790,13 @@ impl Engine {
             handoff: true,
             exclusive: true,
             push_edges: Some(route.push_edges(id)),
+            mac_exits: Some(
+                [Side::Left, Side::Right, Side::Top, Side::Bottom].map(|side| {
+                    route
+                        .adjacent(id, side)
+                        .is_some_and(|next| route.macs.contains(&next))
+                }),
+            ),
         });
     }
     pub fn heartbeat(&mut self, id: Id, now: Instant) {
@@ -899,6 +915,7 @@ impl Engine {
         }
         if let Some(edge) = self.screens.edge(p, delta) {
             if let Some(next) = route.adjacent(route.me, edge.side) {
+                self.wave_mac = route.macs.contains(&next);
                 self.wave_push = delta;
                 if route.edge_resistance
                     && !self.push(next, p, edge.side, edge.side.normal(delta), now)
@@ -1007,6 +1024,7 @@ impl Engine {
             exclusive,
             push_edges,
             vertical,
+            mac_exits,
         } = m
         {
             if !available
@@ -1020,6 +1038,7 @@ impl Engine {
             self.end_idle(Some(id));
             self.cancel_pressure();
             self.vertical = vertical;
+            self.mac_exits = mac_exits.unwrap_or([r.macs.contains(&id); 4]);
             let edge = edge.or_else(|| vertical?.entry.filter(|e| e.side.vertical()));
             self.push_edges = push_edges.unwrap_or_else(|| r.push_edges(r.me));
             self.role = Role::Receiver;
@@ -1216,6 +1235,7 @@ impl Engine {
                         } else {
                             self.push_edges[usize::from(edge.side == Side::Right)]
                         };
+                        self.wave_mac = self.mac_exits[edge.side as usize];
                         self.wave_push = delta;
                         if resist && !self.push(id, q, edge.side, edge.side.normal(delta), now) {
                             return;

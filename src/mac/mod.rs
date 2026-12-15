@@ -83,6 +83,7 @@ struct Host {
     target: Retained<Target>,
     fly: Option<Fly>,
     pulse: Option<Pulse>,
+    filament: Option<Pulse>,
     tap: Option<input::Tap>,
     lost: Option<Instant>,
     last_check: Option<Instant>,
@@ -95,15 +96,15 @@ struct Pulse {
     animation: ui::ripple::Animation,
 }
 impl Pulse {
-    fn new(animation: ui::ripple::Animation) -> Option<Self> {
+    fn new(animation: ui::ripple::Animation, kind: Kind) -> Option<Self> {
         if reduce_motion() {
             return None;
         }
         use ui::ripple::Ripple;
-        let fx = Ripple::mac(animation.cue);
+        let fx = animation.surface(Ripple::mac(animation.cue));
         let (x, y) = fx.origin(fx.w / 2, fx.h / 2);
         let surface = Surface::new_styled(
-            Kind::Ripple,
+            kind,
             x as f64,
             y as f64,
             (fx.w / 2) as f64,
@@ -125,14 +126,14 @@ impl Pulse {
         })
     }
     fn frame(&mut self, engine: &crate::engine::Engine) -> bool {
-        let previous = self.fx.cue.point;
+        let previous = self.fx.origin(self.fx.w / 2, self.fx.h / 2);
         if !self
             .animation
             .frame(&mut self.fx, &mut self.surface.buf, engine)
         {
             return false;
         }
-        if previous != self.fx.cue.point {
+        if previous != self.fx.origin(self.fx.w / 2, self.fx.h / 2) {
             let (w, h) = (self.fx.w / 2, self.fx.h / 2);
             let (x, y) = self.fx.origin(w, h);
             self.surface.resize(x as f64, y as f64, w as f64, h as f64);
@@ -237,7 +238,9 @@ impl Host {
             &mut self.app.engine,
             self.pulse.as_ref().map(|p| &p.animation),
         ) {
-            self.pulse = Pulse::new(animation);
+            let companion = animation.companion();
+            self.pulse = Pulse::new(animation, Kind::Ripple);
+            self.filament = companion.and_then(|a| Pulse::new(a, Kind::Filament));
             self.paint();
         }
         if self.app.dirty {
@@ -281,13 +284,12 @@ impl Host {
         }
     }
     fn paint(&mut self) {
-        let mut animating = self
-            .pulse
-            .as_mut()
-            .is_some_and(|p| p.frame(&self.app.engine));
-        if !animating {
-            self.pulse = None;
+        for slot in [&mut self.pulse, &mut self.filament] {
+            if slot.as_mut().is_some_and(|p| !p.frame(&self.app.engine)) {
+                *slot = None;
+            }
         }
+        let mut animating = self.pulse.is_some() || self.filament.is_some();
         if let Some(f) = &mut self.fly {
             let (w, h) = f.panel.size();
             if (w, h) != (f.surface.w, f.surface.h) {
@@ -416,8 +418,13 @@ fn dispatch(kind: Kind, e: Ev) {
         return;
     }
     with_host(|h| {
-        if kind == Kind::Ripple {
-            if let (Some(pulse), Ev::Draw(rect)) = (&h.pulse, e) {
+        if matches!(kind, Kind::Ripple | Kind::Filament) {
+            let slot = if kind == Kind::Ripple {
+                &h.pulse
+            } else {
+                &h.filament
+            };
+            if let (Some(pulse), Ev::Draw(rect)) = (slot, e) {
                 pulse.surface.blit(rect)
             }
             return;
@@ -551,6 +558,7 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             target,
             fly: None,
             pulse: None,
+            filament: None,
             tap: None,
             lost: None,
             last_check: None,

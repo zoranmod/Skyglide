@@ -17,6 +17,7 @@ use std::ffi::c_void;
 pub enum Kind {
     Panel,
     Ripple,
+    Filament,
     Parking,
 }
 

@@ -1,5 +1,6 @@
-//! A small, independent surface at the seam. All distances here are logical
+//! A stationary seam surface and a small moving cursor surface. All distances here are logical
 //! pixels. Rendering never holds up the pointer or decides when to cross.
+mod filament;
 mod trail;
 use super::anim::ease_out;
 use crate::engine::{Cue, Engine, Side};
@@ -9,7 +10,7 @@ use trail::Trail;
 pub const WIDTH: i32 = 96;
 pub const HEIGHT: i32 = 272;
 const WAVE_SCALE: f32 = 1.22;
-const ARRIVAL_DEPTH: i32 = 144; // 132 px path + 10 px glow and edge padding
+const ARRIVAL_DEPTH: i32 = 144; // room for the slanted crest on all four edges
 pub const DURATION: f32 = 0.32;
 
 // Edge-relative axis, unit length on straight paths. Compress the normal component instead
@@ -74,6 +75,8 @@ pub struct Animation {
     pressure: Option<f32>,
     motion: Motion,
     trail: Trail,
+    follow: Option<Box<filament::Filament>>,
+    mac_color: bool,
     travel: u64,
     start: Instant,
     clock: Instant,
@@ -107,16 +110,50 @@ impl Animation {
             pressure,
             motion,
             trail: Trail::default(),
+            follow: None,
+            mac_color: if cue.arriving {
+                cfg!(target_os = "macos")
+            } else {
+                engine.wave_mac
+            },
             travel: engine.wave_sample(cue.side).0,
             start: now,
             clock: now,
         })
+    }
+    pub fn companion(&self) -> Option<Self> {
+        self.cue.arriving.then(|| Self {
+            cue: self.cue,
+            pressure: None,
+            motion: self.motion,
+            trail: Trail::default(),
+            follow: Some(Box::new(filament::Filament::new(
+                self.cue.point,
+                self.cue.side,
+            ))),
+            mac_color: self.mac_color,
+            travel: 0,
+            start: self.start,
+            clock: self.start,
+        })
+    }
+    pub fn surface(&self, mut fx: Ripple) -> Ripple {
+        fx.mac_color = self.mac_color;
+        if self.follow.is_some() {
+            fx = fx.following();
+        }
+        fx
     }
     pub fn frame(&mut self, fx: &mut Ripple, buf: &mut [u8], engine: &Engine) -> bool {
         let now = Instant::now();
         let dt = now.duration_since(self.clock).as_secs_f32();
         let elapsed = now.duration_since(self.start).as_secs_f32();
         self.clock = now;
+        if let Some(f) = &mut self.follow {
+            return engine
+                .arrival_point()
+                .is_some_and(|p| f.frame(fx, buf, elapsed * 1000., p));
+        }
         let (travel, y) = engine.wave_sample(self.cue.side);
         if self.pressure.is_some() || self.cue.arriving {
             let delta = travel.wrapping_sub(self.travel) as f32;
@@ -167,6 +204,8 @@ pub struct Ripple {
     scale: f32,
     // Windows supplies screen pixels. Core Graphics supplies screen points.
     pixels_per_coord: f32,
+    mac_color: bool,
+    follow: Option<crate::engine::Point>,
 }
 impl Ripple {
     pub fn new(cue: Cue, scale: f32) -> Self {
@@ -184,6 +223,8 @@ impl Ripple {
             cue,
             scale,
             pixels_per_coord: 1.,
+            mac_color: false,
+            follow: None,
             w: (w as f32 * scale).round() as i32,
             h: (h as f32 * scale).round() as i32,
         }
@@ -195,8 +236,17 @@ impl Ripple {
             ..Self::new(cue, 2.)
         }
     }
+    fn following(mut self) -> Self {
+        self.w = (filament::SIZE as f32 * self.scale).round() as i32;
+        self.h = self.w;
+        self.follow = Some(self.cue.point);
+        self
+    }
     /// Screen coordinates. Windows uses physical pixels and AppKit uses points.
     pub fn origin(self, w: i32, h: i32) -> (i32, i32) {
+        if let Some(p) = self.follow {
+            return (p.x, p.y);
+        }
         let p = self.cue.point;
         if self.cue.side.vertical() {
             return (
@@ -332,8 +382,7 @@ impl Ripple {
                         + 1.2 * trail);
                 let light = (core * 0.92 + rim * 0.6 + trail).min(1.);
                 let blue = 255. * alpha.min(1.);
-                let green = blue * (0.65 - 0.38 * hue);
-                let red = blue * (0.08 + 0.40 * hue);
+
                 let k = if right { w - 1 - i } else { i };
                 let pos = if vertical {
                     k * h as usize + j
@@ -343,12 +392,12 @@ impl Ripple {
                 if project && buf[pos + 3] >= blue as u8 {
                     continue;
                 }
-                buf[pos..pos + 4].copy_from_slice(&[
-                    blue as u8,
-                    (green + (blue - green) * light) as u8,
-                    (red + (blue - red) * light) as u8,
-                    blue as u8,
-                ]);
+                buf[pos..pos + 4].copy_from_slice(&super::electric::color(
+                    self.mac_color,
+                    hue,
+                    light,
+                    blue,
+                ));
             }
         }
     }

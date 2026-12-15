@@ -93,6 +93,7 @@ struct Host {
     hooks: Option<input::Hooks>,
     fly: Option<Fly>,
     pulse: Option<Pulse>,
+    filament: Option<Pulse>,
     toggle: tray_toggle::TrayToggle,
     restart: u32,
     tip: String,
@@ -131,7 +132,10 @@ impl Pulse {
         );
         let (mut dx, mut dy) = (96, 96);
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-        let fx = ui::ripple::Ripple::new(cue, (dx as f32 / 96.).clamp(0.75, 4.));
+        let fx = animation.surface(ui::ripple::Ripple::new(
+            cue,
+            (dx as f32 / 96.).clamp(0.75, 4.),
+        ));
         let layer = Layer::new(fx.w, fx.h)?;
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
@@ -391,9 +395,14 @@ impl Host {
             &mut self.app.engine,
             self.pulse.as_ref().map(|p| &p.animation),
         ) {
+            let companion = animation.companion();
             self.pulse = Pulse::new(animation, &self.app.engine);
-            if self.pulse.is_some() && SetTimer(self.hwnd, RIPPLE, 15, None) == 0 {
+            self.filament = companion.and_then(|a| Pulse::new(a, &self.app.engine));
+            if (self.pulse.is_some() || self.filament.is_some())
+                && SetTimer(self.hwnd, RIPPLE, 15, None) == 0
+            {
                 self.pulse = None;
+                self.filament = None;
             }
         }
         if self.app.needs_input() != self.watch {
@@ -522,12 +531,12 @@ impl Host {
                 }
             }
             WM_TIMER if w == RIPPLE => {
-                if !self
-                    .pulse
-                    .as_mut()
-                    .is_some_and(|p| p.frame(&self.app.engine))
-                {
-                    self.pulse = None;
+                for slot in [&mut self.pulse, &mut self.filament] {
+                    if slot.as_mut().is_some_and(|p| !p.frame(&self.app.engine)) {
+                        *slot = None;
+                    }
+                }
+                if self.pulse.is_none() && self.filament.is_none() {
                     KillTimer(self.hwnd, RIPPLE);
                 }
             }
@@ -786,6 +795,7 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             hwnd,
             fly: None,
             pulse: None,
+            filament: None,
             hooks: None,
             toggle: Default::default(),
             restart: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),

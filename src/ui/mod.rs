@@ -1,4 +1,5 @@
 pub mod anim;
+mod electric;
 pub mod icons;
 pub mod ripple;
 mod screens;
@@ -11,6 +12,7 @@ use crate::{
     text::{self, Font},
 };
 use anim::Glide;
+use electric::{Brush, V};
 use icons::{icon, logo, Icon};
 use screens::Row;
 use std::time::Instant;
@@ -617,6 +619,11 @@ pub struct Panel {
     on: Glide,
     toggles: [f32; 4],
     goals: [f32; 4],
+    switches_at: [Option<Instant>; 4],
+    page: Page,
+    page_at: Option<Instant>,
+    palette: u8,
+    palette_at: Option<(Instant, u8)>,
     start: Instant,
     last: Instant,
     base: Option<Base>,
@@ -642,8 +649,13 @@ impl Panel {
             on: Glide::at(0.),
             toggles: values,
             goals: values,
-            start: Instant::now(),
-            last: Instant::now(),
+            switches_at: [None; 4],
+            page: a.page,
+            page_at: None,
+            palette: a.cfg.theme,
+            palette_at: None,
+            start: anim::now(),
+            last: anim::now(),
             base: None,
         }
     }
@@ -651,8 +663,30 @@ impl Panel {
         set_theme(a.cfg.theme);
         let next = Self::switches(a);
         if next != self.goals {
-            self.last = Instant::now();
+            self.last = anim::now();
         }
+        if self.page != a.page || anim::reduced() {
+            self.switches_at = [None; 4];
+            self.palette_at = None;
+            self.page_at = (!anim::reduced()
+                && matches!(
+                    (self.page, a.page),
+                    (Page::Home, Page::Settings) | (Page::Settings, Page::Home)
+                ))
+            .then(anim::now);
+            self.page = a.page;
+            self.toggles = next;
+        } else {
+            for (i, &value) in next.iter().enumerate() {
+                if self.goals[i] != value {
+                    self.switches_at[i] = Some(anim::now())
+                }
+            }
+            if a.cfg.theme != self.palette {
+                self.palette_at = Some((anim::now(), self.palette))
+            }
+        }
+        self.palette = a.cfg.theme;
         self.goals = next;
         let mut scene = Scene::build(a);
         if let (Some(old), Some(next)) = (&self.scene.row, &mut scene.row) {
@@ -808,24 +842,35 @@ impl Panel {
         if anim::reduced() {
             1.
         } else {
-            anim::ease_out(self.start.elapsed().as_secs_f32() / 0.16)
+            anim::ease_out(anim::since(self.start).as_secs_f32() / 0.16)
         }
     }
     pub fn animating(&self) -> bool {
         !anim::reduced()
-            && (self.start.elapsed().as_secs_f32() < 0.4
+            && (anim::since(self.start).as_secs_f32() < 0.4
                 || self.hover_box.iter().any(Glide::busy)
                 || self.on.busy()
                 || self.scene.row.as_ref().is_some_and(Row::busy)
-                || self.goals != self.toggles)
+                || self.goals != self.toggles
+                || self
+                    .switches_at
+                    .iter()
+                    .flatten()
+                    .any(|at| anim::since(at).as_secs_f32() < 0.45)
+                || self
+                    .page_at
+                    .is_some_and(|at| anim::since(at).as_secs_f32() < 0.35)
+                || self
+                    .palette_at
+                    .is_some_and(|(at, _)| anim::since(at).as_secs_f32() < 0.42))
     }
     pub fn paint(&mut self, buf: &mut [u8], behind: Option<&Pixmap>) {
         let (w, h) = self.size();
         let s = self.scale;
         let u = |a: f32| ((M + a) * s).round();
-        let elapsed = self.start.elapsed().as_secs_f32();
-        let dt = self.last.elapsed().as_secs_f32();
-        self.last = Instant::now();
+        let elapsed = anim::since(self.start).as_secs_f32();
+        let dt = anim::since(self.last).as_secs_f32();
+        self.last = anim::now();
         for (v, t) in self.toggles.iter_mut().zip(self.goals) {
             anim::approach(v, t, dt, 0.14);
         }
@@ -991,7 +1036,22 @@ impl Panel {
                 continue;
             }
             match *part {
-                Part::Symbol(x, y, i, c) => icon(&mut p, i, u(x), u(y + rise(y)), 17. * s, c),
+                Part::Symbol(x, y, i, c) => {
+                    icon(&mut p, i, u(x), u(y + rise(y)), 17. * s, c);
+                    if matches!(i, Icon::Cog | Icon::Tick)
+                        && y > self.scene.h - 52.
+                        && !anim::reduced()
+                    {
+                        if let Some(at) = self.page_at {
+                            Brush::panel(&mut p, s, cfg!(target_os = "macos")).contact(
+                                V(u(x) / s, u(y) / s),
+                                11.,
+                                anim::since(at).as_secs_f32() * 1000.,
+                                if self.page == Page::Home { -1. } else { 1. },
+                            )
+                        }
+                    }
+                }
                 Part::Tile(y, i, c) => {
                     let cy = u(y + rise(y));
                     fill_rrect(
@@ -1037,6 +1097,21 @@ impl Panel {
                         0xffffff,
                         255,
                     );
+                    if let Some(at) = self.switches_at[key].filter(|_| !anim::reduced()) {
+                        let ms = anim::since(at).as_secs_f32() * 1000.;
+                        let dir = self.goals[key] * 2. - 1.;
+                        let center = V(u(self.scene.w - 42.) / s, cy / s);
+                        let mut brush = Brush::panel(&mut p, s, cfg!(target_os = "macos"));
+                        if ms < 215. {
+                            brush.bolt(
+                                center - V(8. * dir, 0.),
+                                center + V(16. * t - 8., 0.),
+                                ms,
+                                1. - electric::smooth((ms - 105.) / 110.),
+                            )
+                        }
+                        brush.contact(center + V(8. * dir, 0.), 9., ms - 105., dir)
+                    }
                 }
                 Part::Dot(y, on) => fill_circle(
                     &mut p,
@@ -1131,6 +1206,29 @@ impl Panel {
                     )
                 }
                 _ => {}
+            }
+        }
+        if let Some((at, old)) = self.palette_at.filter(|_| !moving && !anim::reduced()) {
+            let ms = anim::since(at).as_secs_f32() * 1000.;
+            let anchor = |key| {
+                self.scene
+                    .slots
+                    .iter()
+                    .find(|(a, _)| *a == Theme(key))
+                    .map(|(_, [x, y, w, h])| V(M + x + w * 0.5, M + y + h - 4.))
+            };
+            if ms < 420. {
+                if let (Some(a), Some(b)) = (anchor(old), anchor(self.palette)) {
+                    let dir = (b.0 - a.0).signum();
+                    let a = a - V(dir * 18., 0.);
+                    let b = b + V(dir * 18., 0.);
+                    Brush::panel(&mut p, s, cfg!(target_os = "macos")).bolt(
+                        a.mix(b, anim::ease_out((ms - 141.) / 270.)),
+                        a.mix(b, anim::ease_out(ms / 234.)),
+                        ms,
+                        1. - electric::smooth((ms - 204.) / 203.),
+                    );
+                }
             }
         }
     }

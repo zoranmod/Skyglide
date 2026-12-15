@@ -6,6 +6,7 @@ fn route(me: Id) -> Route {
     Route {
         me,
         row: vec![A, B, C],
+        macs: vec![],
         cells: Vec::new(),
         auto: true,
         edge_resistance: false,
@@ -654,6 +655,7 @@ fn stale_and_foreign_messages_are_ignored() {
             handoff: true,
             exclusive: false,
             push_edges: None,
+            mac_exits: None,
             vertical: None,
         },
         t,
@@ -816,6 +818,7 @@ fn cannot_enter_when_panel_is_open() {
             handoff: true,
             exclusive: false,
             push_edges: None,
+            mac_exits: None,
             vertical: None,
         },
         Instant::now(),
@@ -1412,4 +1415,73 @@ fn sliding_along_a_moving_contact_never_finishes_a_push() {
     let delta = pc.hook_motion(&r, away, p, true).unwrap();
     pc.local_motion(&r, away, delta, false, t + Duration::from_millis(251));
     assert!(pc.pressure().is_none());
+}
+
+#[test]
+fn cosmetic_palette_uses_the_next_exit_even_on_a_third_machine() {
+    for (cell, delta) in [
+        (Cell(1, 0), (960, 0)),
+        (Cell(-1, 0), (-960, 0)),
+        (Cell(0, -1), (0, -640)),
+        (Cell(0, 1), (0, 640)),
+    ] {
+        for mac in [false, true] {
+            let mut source = new();
+            let mut receiver = new();
+            let mut previous = new();
+            let t = Instant::now();
+            let mut r = route(A);
+            r.cells = vec![Cell(-cell.0, -cell.1), Cell(0, 0), cell];
+            r.macs = if mac { vec![C] } else { vec![A] };
+            source.start(&r, B, None, Point::default(), t);
+            let offer = sent(&mut source, B);
+            let mut old = serde_json::to_value(offer).unwrap();
+            old["Enter"]
+                .as_object_mut()
+                .unwrap()
+                .remove("mac_exits")
+                .unwrap();
+            let legacy: Msg = serde_json::from_value(old).unwrap();
+            let mut opposite = route(B);
+            opposite.row = vec![B, A];
+            opposite.macs = vec![A];
+            receiver.network(&opposite, A, offer, t, true);
+            receiver.accept(A, Input::Move(delta.0, delta.1), t);
+            assert!(receiver.boundary.is_some());
+            assert_eq!(receiver.wave_mac, mac);
+            previous.network(&opposite, A, legacy, t, true);
+            previous.accept(A, Input::Move(-delta.0, -delta.1), t);
+            assert!(previous.wave_mac);
+        }
+    }
+}
+
+#[test]
+fn pressure_and_release_keep_the_destination_color() {
+    let mut r = resistant(B);
+    r.macs = vec![A];
+    for (x, dx, mac) in [(0, -7, true), (1599, 7, false)] {
+        let mut source = new();
+        let t = Instant::now();
+        for i in 0..=18 {
+            source.local_move(
+                &r,
+                Point { x, y: 450 },
+                dx,
+                false,
+                t + Duration::from_millis(i * 10),
+            );
+            assert_eq!(source.wave_mac, mac);
+        }
+        assert_eq!(source.role, Role::Waiting);
+        source.network(
+            &r,
+            source.peer.unwrap(),
+            Msg::ReadyExclusive(1),
+            t + Duration::from_millis(200),
+            true,
+        );
+        assert!(source.cue.is_some());
+        assert_eq!(source.wave_mac, mac);
+    }
 }

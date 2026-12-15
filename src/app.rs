@@ -127,6 +127,7 @@ impl App {
         let route = Route {
             me: cfg.me,
             row: vec![cfg.me],
+            macs: Vec::new(),
             cells: Vec::new(),
             auto: cfg.auto,
             edge_resistance: cfg.edge_resistance,
@@ -212,12 +213,16 @@ impl App {
         self.route.keyboard = self.cfg.keyboard;
         self.route.cells.clear();
         self.route.row.clear();
+        self.route.macs.clear();
         for (cell, p) in self.cfg.cells().into_iter().zip(&self.cfg.row) {
             if p.id == self.cfg.me
                 || (self.links.contains_key(&p.id) && !self.cfg.paused.contains(&p.id))
             {
                 self.route.cells.push(cell);
                 self.route.row.push(p.id);
+                if p.mac {
+                    self.route.macs.push(p.id);
+                }
             }
         }
         if let Some(a) = &self.access {
@@ -790,6 +795,7 @@ mod panel_tests {
                     handoff: true,
                     exclusive: true,
                     push_edges: None,
+                    mac_exits: None,
                     vertical: None,
                 },
                 Instant::now(),

@@ -1,19 +1,15 @@
-//! Arrival-only light in the existing click-through wave surface. Store
+//! Direction samples for the seam wave. The moving light is in filament.rs. Store
 //! relative positions for this animation only, sampled once per paint.
 use super::{ease_out, Axis, Motion, Ripple, DURATION, WAVE_SCALE};
 use crate::engine::Point;
 
 const LENGTH: f32 = 132.;
 const WINDOW: f32 = 0.210;
-const FADE: f32 = 0.195;
-const THICKNESS: f32 = 1.25;
-const RADIUS: f32 = 8.;
 
 #[derive(Clone, Copy, Default)]
 struct Sample {
     x: f32,
     y: f32,
-    time: f32,
 }
 
 // Slot zero is the seam. Enough space for 210 ms at 240 Hz, with a hard
@@ -54,7 +50,6 @@ impl Trail {
         self.samples[self.last] = Sample {
             x: prev.x + dx * (step / dist),
             y: prev.y + dy * (step / dist),
-            time: now,
         };
     }
 
@@ -109,86 +104,10 @@ impl Trail {
         motion: Motion,
     ) -> bool {
         self.sample(fx, now, point);
-        let wave = fx.release(buf, now, self.directed(fx, now, motion));
-        if self.last == 0 || now >= self.samples[self.last].time + FADE {
-            return wave;
-        }
-        if !wave {
-            buf.fill(0)
-        }
-        self.paint(fx, buf, now);
-        true
-    }
-
-    fn paint(&self, fx: Ripple, buf: &mut [u8], now: f32) {
-        // Start exactly at the centre of the same seam as the wave, including
-        // the far edge on Retina where a coordinate covers two device pixels.
-        use crate::engine::Side;
-        let (w, h) = (fx.w as f32, fx.h as f32);
-        let (x, y) = match fx.cue.side {
-            Side::Left => (0., h * 0.5),
-            Side::Right => (w, h * 0.5),
-            Side::Top => (w * 0.5, 0.),
-            Side::Bottom => (w * 0.5, h),
-        };
-        let to_pixel = |p: Sample| Sample {
-            x: x + p.x * fx.scale,
-            y: y + p.y * fx.scale,
-            time: p.time,
-        };
-        for pair in self.samples[..=self.last].windows(2) {
-            if now < pair[1].time + FADE {
-                segment(fx, buf, now, to_pixel(pair[0]), to_pixel(pair[1]));
-            }
-        }
+        fx.release(buf, now, self.directed(fx, now, motion))
     }
 }
 
-fn segment(fx: Ripple, buf: &mut [u8], now: f32, a: Sample, b: Sample) {
-    let dx = b.x - a.x;
-    let dy = b.y - a.y;
-    let inv = 1. / (dx * dx + dy * dy);
-    let pad = RADIUS * THICKNESS * fx.scale;
-    let left = ((a.x.min(b.x) - pad).floor() as i32).max(0);
-    let right = ((a.x.max(b.x) + pad).ceil() as i32).min(fx.w);
-    let top = ((a.y.min(b.y) - pad).floor() as i32).max(0);
-    let bottom = ((a.y.max(b.y) + pad).ceil() as i32).min(fx.h);
-    let brightness = |t: f32| {
-        let life = (1. - (now - t) / FADE).clamp(0., 1.);
-        life.powf(1.25) * (1. - (t / WINDOW).powi(3))
-    };
-    let start = brightness(a.time);
-    let end = brightness(b.time);
-    for y in top..bottom {
-        let v = y as f32 + 0.5 - a.y;
-        for x in left..right {
-            let u = x as f32 + 0.5 - a.x;
-            let t = ((u * dx + v * dy) * inv).clamp(0., 1.);
-            let d2 = (u - t * dx).powi(2) + (v - t * dy).powi(2);
-            if d2 >= pad * pad {
-                continue;
-            }
-            let intensity = start + (end - start) * t;
-            let d = d2.sqrt() / (THICKNESS * fx.scale * (0.35 + 0.65 * intensity));
-            let core = (1. - d / 1.55).max(0.);
-            let cyan = (1. - d / 3.6).max(0.).powi(2);
-            let glow = (1. - d / RADIUS).max(0.).powi(2);
-            let alpha = 255. * intensity * (0.81 * core + 0.68 * cyan + 0.53 * glow).min(1.);
-            let color = [
-                alpha,
-                alpha * (0.31 + 0.36 * cyan + 0.33 * core),
-                alpha * (0.09 + 0.74 * core),
-                alpha,
-            ];
-            let offset = ((y * fx.w + x) * 4) as usize;
-            // Lighten premultiplied BGRA. Overlapping round caps do not
-            // accumulate at joints, even when samples are very close.
-            for (dst, c) in buf[offset..offset + 4].iter_mut().zip(color) {
-                *dst = (*dst).max(c as u8);
-            }
-        }
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,7 +241,7 @@ mod tests {
                 let mut buf = buffer(fx);
                 let mut plain = buf.clone();
                 let unit = fx.pixels_per_coord as i32;
-                let (ox, oy) = fx.origin(fx.w / unit, fx.h / unit);
+
                 let point = |normal: i32, tangent: i32| {
                     let n = if matches!(side, Side::Right | Side::Bottom) {
                         -normal
@@ -335,8 +254,8 @@ mod tests {
                         (n, tangent)
                     };
                     Point {
-                        x: fx.cue.point.x + dx / unit,
-                        y: fx.cue.point.y + dy / unit,
+                        x: fx.cue.point.x + (dx as f32 * fx.scale).round() as i32 / unit,
+                        y: fx.cue.point.y + (dy as f32 * fx.scale).round() as i32 / unit,
                     }
                 };
                 let a = point(24, 16);
@@ -348,23 +267,19 @@ mod tests {
                     0.060,
                     trail.directed(fx, 0.060, Motion::default()),
                 );
-                // The bright crest can now coincide with the bend. Check
-                // the trail itself and the exact lighten composite separately.
-                let mut light = buffer(fx);
-                trail.paint(fx, &mut light, 0.060);
+                assert_eq!(plain, buf);
+                let mut moving = fx.following();
+                let mut light = buffer(moving);
+                let mut thread = super::super::filament::Filament::new(fx.cue.point, side);
+                thread.frame(&mut moving, &mut light, 30., a);
+                thread.frame(&mut moving, &mut light, 60., b);
+                let (ox, oy) = moving.origin(0, 0);
+                let index = |p: Point| (((p.y - oy) * moving.w + (p.x - ox)) * unit * 4) as usize;
                 for p in [a, b] {
-                    let i = (((p.y - oy) * fx.w + (p.x - ox)) * unit * 4) as usize;
-                    assert!(light[i + 3] > 0);
+                    assert!(light[index(p) + 3] > 0)
                 }
-                assert!(buf
-                    .iter()
-                    .zip(&plain)
-                    .zip(&light)
-                    .all(|((&a, &b), &c)| a == b.max(c)));
-                let mid = point(24, 0);
-                let i = (((mid.y - oy) * fx.w + (mid.x - ox)) * unit * 4) as usize;
-                assert_eq!(buf[i..i + 4], plain[i..i + 4]);
-                assert!(buf
+                assert!(light[index(point(24, 0)) + 3] < 20);
+                assert!(light
                     .as_chunks::<4>()
                     .0
                     .iter()
@@ -374,26 +289,19 @@ mod tests {
     }
 
     #[test]
-    fn stopped_pointer_fades_without_extending_lifetime() {
+    fn stopped_pointer_does_not_extend_the_wave() {
         let fx = Ripple::new(cue(Side::Left), 1.);
-        let mut t = Trail::default();
+        let mut trail = Trail::default();
         let mut b = buffer(fx);
-        let mut plain = b.clone();
         let p = Point {
             x: fx.cue.point.x + 70,
             ..fx.cue.point
         };
-        let i = ((fx.h / 2 * fx.w + 70) * 4) as usize;
-        let mut prev = 255;
-        for time in [0.03, 0.07, 0.11, 0.17, 0.23] {
-            t.frame(fx, &mut b, time, p, Motion::default());
-            fx.release(&mut plain, time, Motion::default());
-            assert!(b[i] < prev);
-            prev = b[i];
+        for t in [0.03, 0.07, 0.11, 0.17, 0.23] {
+            assert!(trail.frame(fx, &mut b, t, p, Motion::default()))
         }
-        assert_eq!(t.last, 1);
-        assert_eq!(b, plain);
-        assert!(!t.frame(fx, &mut b, 0.33, p, Motion::default()));
+        assert_eq!(trail.last, 1);
+        assert!(!trail.frame(fx, &mut b, 0.33, p, Motion::default()));
     }
 
     #[test]
@@ -430,7 +338,13 @@ mod tests {
             );
         }
         assert_eq!(late.last, late.samples.len() - 1);
-        assert!(!late.frame(fx, &mut buffer(fx), WINDOW + FADE, edge, Motion::default()));
+        assert!(!late.frame(
+            fx,
+            &mut buffer(fx),
+            DURATION + 0.01,
+            edge,
+            Motion::default()
+        ));
     }
 
     #[test]
@@ -442,6 +356,9 @@ mod tests {
             let fx = Ripple::mac(cue(Side::Left));
             let mut buf = buffer(fx);
             let mut trail = Trail::default();
+            let mut moving = fx.following();
+            let mut light = buffer(moving);
+            let mut thread = super::super::filament::Filament::new(fx.cue.point, fx.cue.side);
             for i in 1..=10 {
                 let distance = i as f32 * 10.5;
                 let (sin, cos) = degrees.to_radians().sin_cos();
@@ -454,6 +371,7 @@ mod tests {
                     x: fx.cue.point.x + x.round() as i32,
                     y: fx.cue.point.y + y.round() as i32,
                 };
+                thread.frame(&mut moving, &mut light, i as f32 * 9., point);
                 trail.frame(
                     fx,
                     &mut buf,
@@ -464,6 +382,18 @@ mod tests {
                         ..Motion::default()
                     },
                 );
+            }
+            let (x, y) = fx.origin(fx.w / 2, fx.h / 2);
+            let (ox, oy) = moving.origin(0, 0);
+            for (i, pix) in light.as_chunks::<4>().0.iter().enumerate() {
+                let u = i as i32 % moving.w + 2 * (ox - x);
+                let v = i as i32 / moving.w + 2 * (oy - y);
+                if (0..fx.w).contains(&u) && (0..fx.h).contains(&v) {
+                    let offset = ((v * fx.w + u) * 4) as usize;
+                    for (out, &src) in buf[offset..offset + 4].iter_mut().zip(pix) {
+                        *out = src + ((*out as u16 * (255 - pix[3] as u16)) / 255) as u8;
+                    }
+                }
             }
             for row in 0..h {
                 for col in 0..260 {
@@ -503,11 +433,14 @@ mod tests {
             Ripple::mac(cue(Side::Left)),
         ] {
             let mut buf = buffer(fx);
-            let frames = 25;
+            let mut moving = fx.following();
+            let mut light = buffer(moving);
+            let frames = 37;
             let repeats = 50;
             let start = std::time::Instant::now();
             for _ in 0..repeats {
                 let mut trail = Trail::default();
+                let mut thread = super::super::filament::Filament::new(fx.cue.point, fx.cue.side);
                 for i in 0..frames {
                     let d = (i as f32 * 7. * fx.scale / fx.pixels_per_coord).round() as i32;
                     let mut p = fx.cue.point;
@@ -524,6 +457,12 @@ mod tests {
                     } else if fx.cue.side == Side::Top {
                         p.x += d / 2;
                     }
+                    thread.frame(
+                        &mut moving,
+                        std::hint::black_box(&mut light),
+                        i as f32 * 1000. / 60.,
+                        p,
+                    );
                     trail.frame(
                         fx,
                         std::hint::black_box(&mut buf),
@@ -536,7 +475,7 @@ mod tests {
             println!(
                 "Scale {}, {} bytes, {:.3} ms/frame",
                 fx.scale,
-                buf.len(),
+                buf.len() + light.len(),
                 start.elapsed().as_secs_f64() * 1000. / f64::from(frames * repeats)
             );
         }

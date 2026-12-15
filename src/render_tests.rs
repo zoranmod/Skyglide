@@ -777,3 +777,43 @@ fn magnetic_preview_is_reversible_and_can_reach_all_four_positions() {
         }
     }
 }
+
+#[test]
+#[ignore = "Offline electrical feedback on fictional devices with a deterministic animation clock"]
+fn electric_panel() {
+    anim::set_film_time(Some(0));
+    anim::set_reduced(false);
+    let mut app = example();
+    let remote = [9; 32];
+    app.cfg.row.push(Peer {
+        id: remote,
+        mac: true,
+        name: "MacBook Pro".into(),
+        alias: None,
+    });
+    app.route.row.push(remote);
+    app.show();
+    let mut panel = Panel::new(&app, 2.);
+    anim::set_film_time(Some(500000));
+    app.cfg.theme = 0;
+    app.page = Page::Settings;
+    panel.sync(&app);
+    app.selected = remote;
+    app.cfg.edge_resistance = !app.cfg.edge_resistance;
+    panel.sync(&app);
+    let (w, h) = panel.size();
+    let mut p = tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
+    fs::create_dir_all("target/previews").unwrap();
+    for ms in [125, 285, 680] {
+        anim::set_film_time(Some(500000 + ms * 1000));
+        panel.paint(p.data_mut(), None);
+        fs::write(format!("target/previews/charge-{ms}.png"), image(&p)).unwrap();
+    }
+    app.cfg.theme = 1;
+    app.selected = app.cfg.me;
+    panel.sync(&app);
+    anim::set_film_time(Some(1320000));
+    panel.paint(p.data_mut(), None);
+    fs::write("target/previews/charge-light.png", image(&p)).unwrap();
+    anim::set_film_time(None);
+}

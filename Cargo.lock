@@ -1023,7 +1023,7 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "skyglide"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",

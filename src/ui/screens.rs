@@ -81,7 +81,7 @@ impl Device {
                     w,
                     h,
                     (8. + size) * s,
-                    ACCENT,
+                    if self.mac { 0xff4667 } else { ACCENT },
                     (glow * 18.) as u8,
                 );
             }
@@ -98,6 +98,10 @@ impl Device {
             self.online || (self.paused && self.slash.busy()),
             t,
         );
+        if time < 0.55 && !anim::reduced() {
+            let bezel = Bezel::new(V(cx, cy) * (1. / s), self.mac);
+            bezel.wrap(&mut Brush::panel(p, s, self.mac), 0., time * 1000. - 105.);
+        }
         if t < 0.36 {
             label(p, cx, cy, 42. * s, &(i + 1).to_string(), font, 0xffffff, s);
         }
@@ -119,6 +123,8 @@ impl Device {
                 }
             }
             if self.paused && self.slash.busy() {
+                let tip = V(b.0, b.1) * (1. / s);
+                Brush::panel(p, s, self.mac).bolt(tip - V(20., -14.) * t, tip, t * 320., 0.95);
                 fill_circle(p, b.0, b.1, 5. * s, red, 90);
                 fill_circle(p, b.0, b.1, 2.6 * s, solid_rgb(), 255);
             }
@@ -137,6 +143,7 @@ struct Grab {
 pub(super) struct Row {
     items: Vec<Device>,
     selected: Id,
+    transfer: Option<(Id, Instant)>,
     // The home panel shares Settings' drag model but clicks switch devices.
     inputs: Option<(Id, Id)>,
     x: f32,
@@ -200,6 +207,7 @@ impl Row {
         let home = app.page == Page::Home;
         Self {
             items,
+            transfer: None,
             selected: if home { pointer } else { app.selected },
             inputs: home.then_some((pointer, keyboard)),
             x,
@@ -223,6 +231,20 @@ impl Row {
         ]
     }
     pub(super) fn inherit(&mut self, old: &Self, same: bool) {
+        if self.inputs.is_some() == old.inputs.is_some() && !anim::reduced() {
+            self.transfer = if self.selected != old.selected
+                && self
+                    .items
+                    .iter()
+                    .all(|d| old.items.iter().any(|p| p.id == d.id && p.cell == d.cell))
+            {
+                Some((old.selected, anim::now()))
+            } else if same {
+                old.transfer
+            } else {
+                None
+            };
+        }
         if same {
             self.grab = old.grab;
             self.preview_width = old.preview_width;
@@ -232,6 +254,9 @@ impl Row {
                 item.x = prev.x;
                 item.y = prev.y;
                 item.arrival = prev.arrival;
+                if item.cell != prev.cell && !item.paused && !item.local {
+                    item.pulse()
+                }
                 item.slash = prev.slash;
                 if item.paused != prev.paused {
                     item.slash.go(
@@ -507,7 +532,10 @@ impl Row {
     pub(super) fn busy(&self) -> bool {
         self.items
             .iter()
-            .any(|p| p.x.busy() || p.y.busy() || p.slash.busy() || p.elapsed() < 0.43)
+            .any(|p| p.x.busy() || p.y.busy() || p.slash.busy() || p.elapsed() < 0.55)
+            || self
+                .transfer
+                .is_some_and(|(_, at)| anim::since(at).as_secs_f32() < 0.62)
     }
 
     pub(super) fn paint_drag(&self, p: &mut PixmapMut, s: f32) {
@@ -573,7 +601,15 @@ impl Row {
                     w,
                     h * s,
                     10. * s,
-                    if selected { ACCENT } else { layer() },
+                    if selected {
+                        if d.mac {
+                            0xff5068
+                        } else {
+                            ACCENT
+                        }
+                    } else {
+                        layer()
+                    },
                     if selected && hot {
                         50
                     } else if selected {
@@ -590,7 +626,15 @@ impl Row {
                     h * s,
                     10. * s,
                     s,
-                    if selected { ACCENT } else { layer() },
+                    if selected {
+                        if d.mac {
+                            0xff5068
+                        } else {
+                            ACCENT
+                        }
+                    } else {
+                        layer()
+                    },
                     if selected { 200 } else { la(42) },
                 );
             }
@@ -664,6 +708,103 @@ impl Row {
                 if d.local { tool_ink() } else { muted() },
                 s,
             );
+        }
+        if let Some((from, at)) = self.transfer.filter(|_| !anim::reduced()) {
+            let t = anim::since(at).as_secs_f32() * 1000.;
+            if t >= 610. {
+                return;
+            }
+            let screen = |id| {
+                let d = self.items.iter().find(|p| p.id == id && !p.paused)?;
+                let factor = if compact { 0.66 } else { 1. };
+                let center = V(
+                    M + d.x.val(),
+                    M + d.y.val() + if compact { 20. } else { 31. },
+                );
+                Some((Bezel::new(center * (1. / factor), d.mac), d.mac, factor))
+            };
+            if let (Some((a, _, _)), Some((b, mac, factor))) = (screen(from), screen(self.selected))
+            {
+                let v = b.center - a.center;
+                let angle = v.1.atan2(v.0);
+                let start = a.at(angle);
+                let end = b.at(angle + std::f32::consts::PI);
+                let mut brush = Brush::panel(p, s * factor, mac);
+                if t < 255. {
+                    brush.bolt(
+                        start.mix(end, anim::ease_out((t - 146.) / 109.)),
+                        start.mix(end, (t / 150.).min(1.).powf(0.87)),
+                        t,
+                        1. - electric::smooth((t - 155.) / 100.),
+                    )
+                }
+                b.wrap(&mut brush, angle + std::f32::consts::PI, t - 146.);
+            }
+        }
+    }
+}
+
+// Split into two jagged fronts around the actual drawn monitor bezel.
+struct Bezel {
+    center: V,
+    rx: f32,
+    ry: f32,
+}
+impl Bezel {
+    fn new(center: V, mac: bool) -> Self {
+        if mac {
+            Self {
+                center: center + V(0., 1.5),
+                rx: 35.,
+                ry: 22.5,
+            }
+        } else {
+            Self {
+                center: center - V(0., 2.5),
+                rx: 39.,
+                ry: 21.5,
+            }
+        }
+    }
+    fn at(&self, angle: f32) -> V {
+        let d = V::polar(angle);
+        self.center + d * ((d.0 / self.rx).powi(8) + (d.1 / self.ry).powi(8)).powf(-0.125)
+    }
+    fn wrap(&self, brush: &mut Brush, start: f32, t: f32) {
+        if !(0. ..440.).contains(&t) {
+            return;
+        }
+        let head = 1. - (1. - (t / 234.).min(1.)).powf(1.35);
+        let fade = 1. - electric::smooth((t - 234.) / 200.);
+        for sign in [-1., 1.] {
+            let mut prev = self.at(start);
+            for j in 1..=(head * 47.).ceil() as i32 {
+                let f = (j as f32 / 47.).min(head);
+                let base = self.at(start + sign * std::f32::consts::PI * f);
+                let k = j + sign as i32 * 55;
+                let pt = base
+                    + V(
+                        electric::flicker(k, t, 42.),
+                        electric::flicker(k + 32, t, 42.),
+                    ) * (2.05 * (std::f32::consts::PI * f).sin().max(0.).powf(0.35));
+                brush.line(prev, pt, 1., fade, 0.5 + sign * (f - 0.5));
+                if j % 13 == 10 {
+                    let outer = (pt - self.center).unit();
+                    let mid = pt + outer * 3. + outer.normal() * 2.;
+                    brush.line(pt, mid, 0.6, fade * 0.8, f);
+                    brush.line(
+                        mid,
+                        mid + outer * 3. - outer.normal() * 2.,
+                        0.44,
+                        fade * 0.62,
+                        f,
+                    );
+                }
+                prev = pt
+            }
+            if head < 1. {
+                brush.line(prev, prev, 1.6, fade, 0.5)
+            }
         }
     }
 }

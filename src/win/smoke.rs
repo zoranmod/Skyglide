@@ -102,6 +102,7 @@ fn hidden_window_panel() {
             app,
             fly,
             pulse: None,
+            filament: None,
             hooks: None,
             toggle: Default::default(),
             restart: 0,
