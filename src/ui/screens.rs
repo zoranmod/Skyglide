@@ -76,10 +76,7 @@ impl Device {
                 let h = (58. + size * 2.) * s;
                 fill_rrect(
                     p,
-                    cx - w / 2.,
-                    cy - h / 2.,
-                    w,
-                    h,
+                    [cx - w / 2., cy - h / 2., w, h],
                     (8. + size) * s,
                     if self.mac { 0xff4667 } else { ACCENT },
                     (glow * 18.) as u8,
@@ -103,7 +100,15 @@ impl Device {
             bezel.wrap(&mut Brush::panel(p, s, self.mac), 0., time * 1000. - 105.);
         }
         if t < 0.36 {
-            label(p, cx, cy, 42. * s, &(i + 1).to_string(), font, 0xffffff, s);
+            label(
+                p,
+                [cx, cy],
+                42. * s,
+                &(i + 1).to_string(),
+                font,
+                0xffffff,
+                s,
+            );
         }
         if t > 0.001 {
             let a = (cx - 37. * s, cy + 26. * s);
@@ -554,14 +559,17 @@ impl Row {
             if i == g.from {
                 let active = g.target.is_some();
                 let color = if active { ACCENT } else { muted() };
-                fill_rrect(p, x, y, w, h, 10. * s, solid_rgb(), 255);
-                fill_rrect(p, x, y, w, h, 10. * s, color, if active { 38 } else { 12 });
+                fill_rrect(p, [x, y, w, h], 10. * s, solid_rgb(), 255);
+                fill_rrect(
+                    p,
+                    [x, y, w, h],
+                    10. * s,
+                    color,
+                    if active { 38 } else { 12 },
+                );
                 stroke_rrect(
                     p,
-                    x,
-                    y,
-                    w,
-                    h,
+                    [x, y, w, h],
                     10. * s,
                     1.35 * s,
                     color,
@@ -572,8 +580,7 @@ impl Row {
             d.monitor(p, cx, cy - 8. * s, s * k, i, Font::Strong);
             label(
                 p,
-                cx,
-                cy + 22. * s,
+                [cx, cy + 22. * s],
                 w - 6. * s,
                 &d.name,
                 Font::Small,
@@ -596,10 +603,7 @@ impl Row {
             if selected || hot {
                 fill_rrect(
                     p,
-                    left,
-                    top,
-                    w,
-                    h * s,
+                    [left, top, w, h * s],
                     10. * s,
                     if selected {
                         if d.mac {
@@ -620,10 +624,7 @@ impl Row {
                 );
                 stroke_rrect(
                     p,
-                    left,
-                    top,
-                    w,
-                    h * s,
+                    [left, top, w, h * s],
                     10. * s,
                     s,
                     if selected {
@@ -642,8 +643,7 @@ impl Row {
                 d.monitor(p, cx, top + 20. * s, s * 0.66, i, Font::Strong);
                 label(
                     p,
-                    cx,
-                    top + 51. * s,
+                    [cx, top + 51. * s],
                     w - 8. * s,
                     &d.name,
                     Font::Strong,
@@ -655,8 +655,7 @@ impl Row {
             d.monitor(p, cx, top + 31. * s, s, i, Font::Title);
             label(
                 p,
-                cx,
-                top + 73. * s,
+                [cx, top + 73. * s],
                 w - 10. * s,
                 &d.name,
                 Font::Strong,
@@ -700,8 +699,7 @@ impl Row {
             }
             label(
                 p,
-                label_x,
-                top + 90. * s,
+                [label_x, top + 90. * s],
                 label_width,
                 status,
                 Font::Small,
@@ -809,8 +807,7 @@ impl Bezel {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn label(p: &mut PixmapMut, cx: f32, cy: f32, max: f32, text: &str, font: Font, c: u32, s: f32) {
+fn label(p: &mut PixmapMut, [cx, cy]: [f32; 2], max: f32, text: &str, font: Font, c: u32, s: f32) {
     let mut short = String::new();
     let mut label = text;
     if text::measure(text, font, s).0 as f32 > max {
@@ -829,14 +826,15 @@ fn label(p: &mut PixmapMut, cx: f32, cy: f32, max: f32, text: &str, font: Font, 
     let (w, h) = (p.width() as i32, p.height() as i32);
     text::draw(
         p.data_mut(),
-        w,
-        h,
-        (cx - tw * 0.5).round() as i32,
-        (cy - th * 0.5).round() as i32,
+        [
+            w,
+            h,
+            (cx - tw * 0.5).round() as i32,
+            (cy - th * 0.5).round() as i32,
+        ],
         label,
         font,
-        c,
-        255,
+        (c, 255),
         s,
     )
 }
@@ -854,7 +852,13 @@ fn display(p: &mut PixmapMut, cx: f32, top: f32, s: f32, mac: bool, online: bool
     };
     let tr = Transform::from_scale(s, s).post_translate(cx, top);
     let rect = |p: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, c: u32, a: u8| {
-        fill_rrect(p, cx + x * s, top + y * s, w * s, h * s, r * s, tint(c), a)
+        fill_rrect(
+            p,
+            [cx + x * s, top + y * s, w * s, h * s],
+            r * s,
+            tint(c),
+            a,
+        )
     };
     let metal = pick(0xc0cad8, 0x8393ad, 0xb8c1ce);
     if !mac {

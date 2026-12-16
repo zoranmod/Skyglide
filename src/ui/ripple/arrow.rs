@@ -30,11 +30,14 @@ impl Canvas<'_> {
         let delta = end - start;
         let inv = 1. / (delta.0 * delta.0 + delta.1 * delta.1).max(0.00001);
         let unit = (fx.scale * width).max(0.43);
-        let pad = unit * halo;
         let peak = self.gain * a.power.max(b.power);
         if peak < 0.003 {
             return;
         }
+        // Beyond d = 4 only the cubic halo contributes. Ignore pixels whose
+        // maximum alpha rounds down to zero, retaining a small safety margin.
+        let visible = (halo * (1. - (0.995 / (255. * peak * 0.58)).cbrt())).max(4.);
+        let pad = (unit * halo).min(unit * (0.52 + 0.48 * a.power.max(b.power)) * visible + 0.01);
         let x0 = ((start.0.min(end.0) - pad).floor() as i32).max(0);
         let x1 = ((start.0.max(end.0) + pad).ceil() as i32).min(depth);
         let y0 = ((start.1.min(end.1) - pad).floor() as i32).max(0);

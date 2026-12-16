@@ -1,5 +1,6 @@
 //! On-demand, signed GitHub releases. Neither the devices file nor any pairing
 //! material participates in the request. The updater has no background schedule.
+pub(crate) mod rollback;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -390,15 +391,19 @@ fn check_bundle(bundle: &Path, version: &str) -> io::Result<()> {
     Ok(())
 }
 #[cfg(windows)]
-fn restart(dest: &Path) -> io::Result<()> {
-    Command::new(dest).arg("--after-update").spawn().map(|_| ())
+fn restart(dest: &Path, token: &str) -> io::Result<()> {
+    Command::new(dest)
+        .arg("--after-update")
+        .arg(token)
+        .spawn()
+        .map(|_| ())
 }
 #[cfg(target_os = "macos")]
-fn restart(dest: &Path) -> io::Result<()> {
+fn restart(dest: &Path, token: &str) -> io::Result<()> {
     if Command::new("/usr/bin/open")
         .arg("-n")
         .arg(dest)
-        .args(["--args", "--after-update"])
+        .args(["--args", "--after-update", token])
         .status()?
         .success()
     {
@@ -531,7 +536,7 @@ fn install(p: &Package) -> Result<()> {
     getrandom::getrandom(&mut random).map_err(|_| INSTALL)?;
     let token = u64::from_le_bytes(random);
     let work = parent.join(format!(".SkyGlide-{token:x}"));
-    let backup = parent.join(format!("SkyGlide-{CURRENT}-{token:x}.previous"));
+    let token = format!("{token:016x}");
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -550,7 +555,12 @@ fn install(p: &Package) -> Result<()> {
             p,
             std::env::var_os("HOME").as_deref().map(Path::new),
         )?;
-        replace(&dest, &new, &backup, restart).map_err(|_| INSTALL)
+        let backup = rollback::reserve(&dest, &token, &p.version).map_err(|_| INSTALL)?;
+        let result = replace(&dest, &new, &backup, |path| restart(path, &token));
+        if result.is_err() {
+            rollback::discard_empty(&backup);
+        }
+        result.map_err(|_| INSTALL)
     });
     // This directory was created exclusively for our signed package. The
     // existing version and its backup are both outside it.

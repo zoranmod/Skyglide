@@ -1,5 +1,4 @@
 // Adapted from Skyshot 0683cde (zoranmod), GPL-3.0-or-later.
-#![allow(dead_code)]
 //! The surface a see-through window shows on Windows.
 
 use std::ffi::c_void;
@@ -176,7 +175,7 @@ fn shadow_does_not_block_taskbar_on_any_edge() {
     for (x, y) in [(-1931, 16), (-50, 980), (-1200, 50), (0, 980), (-80, 1032)] {
         layer.bytes().fill(255);
         layer.clip_to_work_area(x, y, &work);
-        for (i, px) in layer.bytes().chunks_exact(4).enumerate() {
+        for (i, px) in layer.bytes().as_chunks::<4>().0.iter().enumerate() {
             let (sx, sy) = (x + i as i32 % 72, y + i as i32 / 72);
             let inside =
                 (work.left..work.right).contains(&sx) && (work.top..work.bottom).contains(&sy);

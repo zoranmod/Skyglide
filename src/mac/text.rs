@@ -1,5 +1,4 @@
 // Adapted from Skyshot 0683cde (zoranmod), GPL-3.0-or-later.
-#![allow(dead_code)]
 //! Text on a Mac (see text.rs): Core Text lays out and draws the glyphs into a coverage
 //! bitmap, and that coverage is blended into the BGRA buffer.
 
@@ -106,7 +105,7 @@ impl Drop for Line {
     }
 }
 
-fn draw_line(l: &Line, buf: &mut [u8], bw: i32, bh: i32, x: i32, y: i32, rgb: u32, alpha: u8) {
+fn draw_line(l: &Line, buf: &mut [u8], [bw, bh, x, y]: [i32; 4], (rgb, alpha): (u32, u8)) {
     let (tw, th) = l.size();
     // (a little room on the right for the last glyph's overhang)
     let (w, h) = (tw + 2, th);
@@ -167,42 +166,16 @@ pub fn measure(s: &str, font: Font, scale: f32) -> (i32, i32) {
 /// Draws the text with its top-left corner at (x, y) into a BGRA buffer of bw x bh pixels.
 pub fn draw(
     buf: &mut [u8],
-    bw: i32,
-    bh: i32,
-    x: i32,
-    y: i32,
+    [bw, bh, x, y]: [i32; 4],
     s: &str,
     font: Font,
-    rgb: u32,
-    alpha: u8,
+    (rgb, alpha): (u32, u8),
     scale: f32,
 ) {
     draw_line(
         &Line::new(s, &ui_font(font, scale)),
         buf,
-        bw,
-        bh,
-        x,
-        y,
-        rgb,
-        alpha,
-    );
-}
-
-/// The same for text of any height in pixels (the text tool).
-pub fn measure_px(s: &str, px: f32) -> (i32, i32) {
-    Line::new(s, &font(px.round().clamp(6.0, 240.0), true)).size()
-}
-
-pub fn draw_px(buf: &mut [u8], bw: i32, bh: i32, x: i32, y: i32, s: &str, px: f32, rgb: u32) {
-    draw_line(
-        &Line::new(s, &font(px.round().clamp(6.0, 240.0), true)),
-        buf,
-        bw,
-        bh,
-        x,
-        y,
-        rgb,
-        255,
+        [bw, bh, x, y],
+        (rgb, alpha),
     );
 }

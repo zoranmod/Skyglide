@@ -8,12 +8,12 @@ use crate::{
 use std::{fs, path::Path};
 pub(crate) fn image(p: &tiny_skia::Pixmap) -> Vec<u8> {
     let mut bytes = p.data().to_vec();
-    for q in bytes.chunks_exact_mut(4) {
+    for q in bytes.as_chunks_mut::<4>().0 {
         q.swap(0, 2);
         let a = q[3] as u32;
-        if a > 0 {
+        if let Some(a) = std::num::NonZeroU32::new(a) {
             for v in &mut q[..3] {
-                *v = (((*v as u32) * 255 + a / 2) / a).min(255) as u8
+                *v = (((*v as u32) * 255 + a.get() / 2) / a).min(255) as u8
             }
         }
     }

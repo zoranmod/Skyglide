@@ -886,10 +886,7 @@ impl Panel {
             glass::panel(
                 &mut p,
                 behind,
-                o,
-                o,
-                u(self.scene.w) - o,
-                u(self.scene.h) - o,
+                [o, o, u(self.scene.w) - o, u(self.scene.h) - o],
                 12. * s,
                 s,
                 132,
@@ -935,10 +932,7 @@ impl Panel {
         if let Some(row) = self.scene.row.as_ref().filter(|row| row.dragging()) {
             fill_rrect(
                 &mut p,
-                u(0.),
-                u(0.),
-                self.scene.w * s,
-                (self.scene.h - 52.) * s,
+                [u(0.), u(0.), self.scene.w * s, (self.scene.h - 52.) * s],
                 12. * s,
                 glass_rgb(),
                 255,
@@ -951,20 +945,14 @@ impl Panel {
                         let args = (u(X), u(y), u(self.scene.w - X) - u(X), u(y + height) - u(y));
                         fill_rrect(
                             &mut p,
-                            args.0,
-                            args.1,
-                            args.2,
-                            args.3,
+                            [args.0, args.1, args.2, args.3],
                             10. * s,
                             layer(),
                             la(13),
                         );
                         stroke_rrect(
                             &mut p,
-                            args.0,
-                            args.1,
-                            args.2,
-                            args.3,
+                            [args.0, args.1, args.2, args.3],
                             10. * s,
                             1.,
                             layer(),
@@ -982,10 +970,7 @@ impl Panel {
                     ),
                     Part::Fill([x, y, r, t], color, alpha) => fill_rrect(
                         &mut p,
-                        u(x),
-                        u(y),
-                        u(x + r) - u(x),
-                        u(y + t) - u(y),
+                        [u(x), u(y), u(x + r) - u(x), u(y + t) - u(y)],
                         7. * s,
                         color,
                         alpha,
@@ -1010,10 +995,7 @@ impl Panel {
             if !filled && !matches!(self.hover, Some(Pick(_))) {
                 hover_tile(
                     &mut p,
-                    u(x),
-                    u(y),
-                    r * s,
-                    t * s,
+                    [u(x), u(y), r * s, t * s],
                     7. * s,
                     self.on.val(),
                     danger,
@@ -1057,10 +1039,7 @@ impl Panel {
                     let cy = u(y + rise(y));
                     fill_rrect(
                         &mut p,
-                        u(24.),
-                        cy - 16. * s,
-                        32. * s,
-                        32. * s,
+                        [u(24.), cy - 16. * s, 32. * s, 32. * s],
                         8. * s,
                         c,
                         46,
@@ -1072,20 +1051,14 @@ impl Panel {
                     let cy = u(y + rise(y));
                     fill_rrect(
                         &mut p,
-                        u(self.scene.w - 60.),
-                        cy - 10. * s,
-                        36. * s,
-                        20. * s,
+                        [u(self.scene.w - 60.), cy - 10. * s, 36. * s, 20. * s],
                         10. * s,
                         layer(),
                         (54. * (1. - t)) as u8,
                     );
                     fill_rrect(
                         &mut p,
-                        u(self.scene.w - 60.),
-                        cy - 10. * s,
-                        36. * s,
-                        20. * s,
+                        [u(self.scene.w - 60.), cy - 10. * s, 36. * s, 20. * s],
                         10. * s,
                         ACCENT,
                         (255. * t) as u8,
@@ -1134,20 +1107,14 @@ impl Panel {
                     let (a, b) = (px(field.anchor), px(field.caret));
                     fill_rrect(
                         &mut p,
-                        u(24.),
-                        cy - 18. * s,
-                        272. * s,
-                        36. * s,
+                        [u(24.), cy - 18. * s, 272. * s, 36. * s],
                         7. * s,
                         solid_rgb(),
                         240,
                     );
                     stroke_rrect(
                         &mut p,
-                        u(24.),
-                        cy - 18. * s,
-                        272. * s,
-                        36. * s,
+                        [u(24.), cy - 18. * s, 272. * s, 36. * s],
                         7. * s,
                         1.5 * s,
                         ACCENT,
@@ -1169,14 +1136,10 @@ impl Panel {
                     let height = text::measure("Ag", Font::Body, s).1 as f32;
                     text::draw(
                         p.data_mut(),
-                        w,
-                        h,
-                        u(36.) as i32,
-                        (cy - height / 2.).round() as i32,
+                        [w, h, u(36.) as i32, (cy - height / 2.).round() as i32],
                         label,
                         Font::Body,
-                        ink(),
-                        255,
+                        (ink(), 255),
                         s,
                     );
                 }
@@ -1195,14 +1158,15 @@ impl Panel {
                     let height = text::measure("Ag", f, s).1 as f32;
                     text::draw(
                         p.data_mut(),
-                        w,
-                        h,
-                        u(x) as i32,
-                        (u(y + rise(y)) - height / 2.).round() as i32,
+                        [
+                            w,
+                            h,
+                            u(x) as i32,
+                            (u(y + rise(y)) - height / 2.).round() as i32,
+                        ],
                         &label,
                         f,
-                        c,
-                        255,
+                        (c, 255),
                         s,
                     )
                 }

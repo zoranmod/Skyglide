@@ -28,7 +28,7 @@ impl Peer {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub private: Id,
     pub me: Id,
@@ -109,14 +109,26 @@ impl Settings {
     }
     pub fn load(name: &str) -> io::Result<Self> {
         let path = dir().join("devices.v1");
-        let mut cfg: Self = match fs::read(path) {
+        let previous: Option<Self> = match fs::read(path) {
             Ok(data) => {
                 #[cfg(windows)]
                 let data = protect(&data, false)?;
-                serde_json::from_slice(&data)?
+                Some(serde_json::from_slice(&data)?)
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::new(name)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
+        };
+        let (cfg, changed) = Self::prepare(previous, name)?;
+        if changed {
+            cfg.save()?;
+        }
+        Ok(cfg)
+    }
+
+    fn prepare(previous: Option<Self>, name: &str) -> io::Result<(Self, bool)> {
+        let mut cfg = match &previous {
+            Some(old) => old.clone(),
+            None => Self::new(name)?,
         };
         if cfg.row.len() > MAX
             || !cfg.row.iter().any(|p| p.id == cfg.me)
@@ -145,8 +157,8 @@ impl Settings {
         cfg.paused.dedup();
         cfg.normalize_layout();
         cfg.theme = cfg.theme.min(2);
-        cfg.save()?;
-        Ok(cfg)
+        let changed = previous.as_ref() != Some(&cfg);
+        Ok((cfg, changed))
     }
     pub fn save(&self) -> io::Result<()> {
         let data = serde_json::to_vec(self)?;
@@ -223,4 +235,16 @@ fn settings_seal_round_trips_in_memory() {
     let sealed = protect(original, true).unwrap();
     assert_ne!(&sealed, original);
     assert_eq!(protect(&sealed, false).unwrap(), original);
+}
+
+#[test]
+fn startup_only_saves_new_or_changed_settings() {
+    let (mut cfg, changed) = Settings::prepare(None, "Test").unwrap();
+    assert!(changed);
+    assert!(!Settings::prepare(Some(cfg.clone()), "Test").unwrap().1);
+    assert!(Settings::prepare(Some(cfg.clone()), "Renamed").unwrap().1);
+    cfg.theme = 99;
+    let (cfg, changed) = Settings::prepare(Some(cfg), "Test").unwrap();
+    assert!(changed && cfg.theme == 2);
+    assert!(!Settings::prepare(Some(cfg), "Test").unwrap().1);
 }

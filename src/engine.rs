@@ -114,29 +114,53 @@ impl Screens {
             })
             .unwrap()
     }
+    // Use a common coordinate range for all displays sharing the outer
+    // border. A gap keeps its geometry, but cannot receive the pointer.
+    fn span(&self, side: Side) -> (i32, i32, i32) {
+        let border = side.border(self.exterior(side));
+        let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+        for &r in &self.0 {
+            if side.border(r) == border {
+                let (start, len) = if side.vertical() {
+                    (r.x, r.w)
+                } else {
+                    (r.y, r.h)
+                };
+                lo = lo.min(start);
+                hi = hi.max(start + len - 1);
+            }
+        }
+        (border, lo, hi)
+    }
     pub fn arrive(&self, edge: Option<Edge>) -> Point {
         let Some(e) = edge else {
             return self.0[0].center();
         };
-        let r = self.exterior(e.side);
-        let offset = |n| ((n - 1) as f64 * f64::from(e.height) / 65535.).round() as i32;
-        let inward = if matches!(e.side, Side::Left | Side::Top) {
-            4
-        } else {
-            -4
-        };
-        let normal = e.side.border(r) + inward;
-        r.near(if e.side.vertical() {
+        let (border, lo, hi) = self.span(e.side);
+        let along = lo + (f64::from(hi - lo) * f64::from(e.height) / 65535.).round() as i32;
+        let normal = border
+            + if matches!(e.side, Side::Left | Side::Top) {
+                4
+            } else {
+                -4
+            };
+        let point = if e.side.vertical() {
             Point {
-                x: r.x + offset(r.w),
+                x: along,
                 y: normal,
             }
         } else {
             Point {
                 x: normal,
-                y: r.y + offset(r.h),
+                y: along,
             }
-        })
+        };
+        self.0
+            .iter()
+            .filter(|&&r| e.side.border(r) == border)
+            .map(|r| r.near(point))
+            .min_by_key(|&p| (along.abs_diff(e.side.along(p)), e.side.along(p)))
+            .expect("the exterior display belongs to the border")
     }
     fn edge(&self, p: Point, delta: Point) -> Option<Edge> {
         let r = self.nearest(p);
@@ -153,12 +177,14 @@ impl Screens {
                 (r.y, r.h)
             };
             let along = side.along(p) - start;
-            if along < 5 || along >= len - 5 || side.border(self.exterior(side)) != side.border(r) {
+            let (border, lo, hi) = self.span(side);
+            if along < 5 || along >= len - 5 || border != side.border(r) {
                 continue;
             }
             return Some(Edge {
                 side,
-                height: (along as f64 * 65535. / (len - 1) as f64).round() as u16,
+                height: (f64::from(side.along(p) - lo) * 65535. / f64::from(hi - lo)).round()
+                    as u16,
             });
         }
         None
@@ -370,7 +396,7 @@ pub struct Engine {
     wave_velocity: f32,
     resting_edge: Option<Cue>,
     wave_point: Point,
-    arrival_origin: Option<Point>,
+    arrival_origin: Option<(Point, Edge)>,
     wave_heading: WaveHeading,
     wave_push: Point,
     pub wave_mac: bool,
@@ -517,7 +543,7 @@ impl Engine {
     // cursor placement inset in the angle of the wave. The filament uses the real tip.
     pub fn arrival_path_point(&self, seam: Point) -> Option<Point> {
         let p = self.arrival_point()?;
-        let start = self.arrival_origin?;
+        let (start, _) = self.arrival_origin?;
         Some(Point {
             x: seam.x.saturating_add(p.x.saturating_sub(start.x)),
             y: seam.y.saturating_add(p.y.saturating_sub(start.y)),
@@ -766,7 +792,7 @@ impl Engine {
         self.wave_base = self.wave_travel;
         self.wave_start = Instant::now();
         self.wave_point = entry;
-        self.arrival_origin = Some(entry);
+        self.arrival_origin = Some((entry, edge));
         self.cue = Some(Cue {
             point,
             side: edge.side,
@@ -1009,6 +1035,10 @@ impl Engine {
         }
         self.off_edge(p, delta, now);
     }
+    #[cfg(any(test, target_os = "macos"))]
+    pub fn mac_modifier(&self, key: u16, scan: u16, flags: u64) -> bool {
+        crate::keys::modifier_down(key, flags, self.held.contains(&Held::Key(scan)))
+    }
     pub fn forward(&mut self, input: Input) -> bool {
         if !self.sending() {
             return false;
@@ -1095,6 +1125,15 @@ impl Engine {
     pub fn network(&mut self, r: &Route, id: Id, m: Msg, now: Instant, available: bool) {
         if id == r.me || !r.row.contains(&id) {
             return;
+        }
+        // After A -> B -> C, B may still be parked for A. A physical
+        // request from B ends just that old session. Stop is epoch-checked
+        // on B, and cannot release or interrupt the new peer C.
+        if let Msg::Claim(epoch) = m {
+            if self.cursor_peer() != Some(id) {
+                self.out.push(Effect::Send(id, Msg::Stop(epoch)));
+                return;
+            }
         }
         if let Msg::Enter {
             epoch,
@@ -1304,7 +1343,7 @@ impl Engine {
                 }
                 let heading = self.sample_heading(delta, now);
                 if self.held.is_empty() && self.auto {
-                    if let Some(edge) = self.screens.edge(q, delta) {
+                    if let Some(mut edge) = self.screens.edge(q, delta) {
                         let resist = if edge.side.vertical() {
                             let Some(v) = self
                                 .vertical
@@ -1330,6 +1369,15 @@ impl Engine {
                             },
                             now,
                         ));
+                        // Going straight back through the same seam should
+                        // not round the position twice on different displays.
+                        if let Some((origin, entry)) = self.arrival_origin {
+                            if entry.side == edge.side
+                                && edge.side.along(q) == edge.side.along(origin)
+                            {
+                                edge.height = entry.height;
+                            }
+                        }
                         self.send(Msg::Boundary(self.epoch, edge));
                     } else {
                         self.off_edge(q, delta, now);

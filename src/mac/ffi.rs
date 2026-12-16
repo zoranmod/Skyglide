@@ -1,6 +1,5 @@
 // Adapted from Skyshot 0683cde (zoranmod), GPL-3.0-or-later.
-#![allow(dead_code)]
-#![allow(non_upper_case_globals, non_snake_case, dead_code)]
+#![allow(non_upper_case_globals, non_snake_case)]
 
 use objc2_foundation::{NSPoint, NSRect};
 use std::ffi::c_void;
@@ -35,14 +34,7 @@ extern "C" {}
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     pub fn CFRelease(o: Ref);
-    pub fn CFRetain(o: Ref) -> Ref;
-    pub fn CFArrayGetCount(a: Ref) -> isize;
-    pub fn CFArrayGetValueAtIndex(a: Ref, i: isize) -> Ref;
-    pub fn CFDictionaryGetValue(d: Ref, key: Ref) -> Ref;
-    pub fn CFNumberGetValue(n: Ref, kind: isize, out: *mut c_void) -> bool;
     pub fn CFAttributedStringCreate(alloc: Ref, string: Ref, attributes: Ref) -> Ref;
-    pub fn CFDataGetBytePtr(d: Ref) -> *const u8;
-    pub fn CFDataGetLength(d: Ref) -> isize;
     pub fn CFMachPortCreateRunLoopSource(alloc: Ref, port: Ref, order: isize) -> Ref;
     pub fn CFRunLoopGetMain() -> Ref;
     pub fn CFRunLoopAddSource(rl: Ref, src: Ref, mode: Ref);
@@ -62,7 +54,6 @@ extern "C" {
     pub fn CGEventTapEnable(tap: Ref, on: bool);
     pub static kCGColorSpaceSRGB: Ref;
     pub fn CGColorSpaceCreateWithName(name: Ref) -> Ref;
-    pub fn CGColorSpaceRelease(s: Ref);
 
     pub fn CGBitmapContextCreate(
         data: *mut c_void,
@@ -73,7 +64,6 @@ extern "C" {
         space: Ref,
         info: u32,
     ) -> Ref;
-    pub fn CGBitmapContextCreateImage(ctx: Ref) -> Ref;
     pub fn CGContextRelease(c: Ref);
     pub fn CGContextSetTextPosition(c: Ref, x: f64, y: f64);
     pub fn CGContextDrawImage(c: Ref, r: NSRect, image: Ref);
@@ -83,7 +73,6 @@ extern "C" {
     pub fn CGContextScaleCTM(c: Ref, x: f64, y: f64);
     pub fn CGContextSetInterpolationQuality(c: Ref, q: i32);
     pub fn CGContextSetBlendMode(c: Ref, mode: i32);
-    pub fn CGContextSetAlpha(c: Ref, a: f64);
 
     pub fn CGDataProviderCreateWithData(
         info: *mut c_void,
@@ -106,10 +95,7 @@ extern "C" {
         interpolate: bool,
         intent: i32,
     ) -> Ref;
-    pub fn CGImageCreateWithImageInRect(image: Ref, r: NSRect) -> Ref;
     pub fn CGImageRelease(i: Ref);
-    pub fn CGImageGetWidth(i: Ref) -> usize;
-    pub fn CGImageGetHeight(i: Ref) -> usize;
 
     pub fn CGMainDisplayID() -> u32;
     pub fn CGDisplayBounds(d: u32) -> NSRect;
@@ -125,13 +111,10 @@ extern "C" {
     pub fn CGEventPost(tap: u32, e: Ref);
     pub fn CGPreflightPostEventAccess() -> bool;
     pub fn CGRequestPostEventAccess() -> bool;
-    pub fn CGEventSetLocation(e: Ref, p: NSPoint);
     pub fn CGEventCreateKeyboardEvent(source: Ref, key: u16, down: bool) -> Ref;
     pub fn CGEventSetFlags(e: Ref, flags: u64);
     pub fn CGEventCreateMouseEvent(source: Ref, kind: u32, p: NSPoint, button: u32) -> Ref;
     pub fn CGWarpMouseCursorPosition(p: NSPoint) -> i32;
-    pub fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
-    pub fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
 }
 
 #[link(name = "CoreText", kind = "framework")]

@@ -101,6 +101,14 @@ fn release_selection_follows_version_and_platform() {
     assert_eq!(latest(&list, "0.1.1").unwrap().as_deref(), Some("0.1.15"));
     assert!(latest(&list, "0.1.15").unwrap().is_none());
     assert!(latest(&list, "1.0.0").unwrap().is_none());
+    let stable = serde_json::to_vec(&[
+        make("1.0.0", false, false),
+        make("1.0.1", false, true),
+        make("1.0.2", true, false),
+    ])
+    .unwrap();
+    assert_eq!(latest(&stable, "0.1.19").unwrap().as_deref(), Some("1.0.0"));
+    assert!(latest(&stable, "1.0.0").unwrap().is_none());
     assert!(latest(b"{}", "0.1.0").is_err());
     assert!(download(CURRENT.into()).is_err());
 }

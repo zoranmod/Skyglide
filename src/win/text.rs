@@ -1,12 +1,10 @@
 // Adapted from Skyshot 0683cde (zoranmod), GPL-3.0-or-later.
-#![allow(dead_code)]
 //! Text on Windows (see text.rs). Windows rasterises the glyphs (white on black, greyscale
 //! anti-aliasing) and that coverage is blended into the BGRA buffer with a real alpha channel,
 //! so text also works on see-through windows.
 
 use crate::text::Font;
 use crate::wide;
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
@@ -14,15 +12,14 @@ use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::Graphics::Gdi::*;
 
 const SW: i32 = 4096;
-const SH: i32 = 256;
+// UI fonts are at most 15 logical pixels, at up to 4x scale.
+const SH: i32 = 128;
 
 struct Tr {
     dc: HDC,
     bits: *mut u8,
     fonts: [HFONT; 4],
     scale: f32,
-    /// Fonts for text typed onto a screenshot, by height in pixels.
-    sized: HashMap<i32, HFONT>,
 }
 
 // One for the whole program, behind a lock. It used to be one for each thread, never given
@@ -106,16 +103,13 @@ fn make_here(scale: f32) -> Option<Tr> {
             bits: bits as *mut u8,
             fonts,
             scale,
-            sized: HashMap::new(),
         })
     }
 }
 
-/// `scale` is given for interface text; text of a fixed pixel height passes None.
-fn with<T>(scale: Option<f32>, f: impl FnOnce(&mut Tr) -> T) -> Option<T> {
+fn with<T>(scale: f32, f: impl FnOnce(&mut Tr) -> T) -> Option<T> {
     {
         let mut t = TR.lock().unwrap_or_else(|e| e.into_inner());
-        let scale = scale.unwrap_or_else(|| t.as_ref().map(|tr| tr.scale).unwrap_or(1.0));
         // (a new scaling only replaces the interface fonts; the rest is kept)
         match t.as_mut() {
             Some(tr) if (tr.scale - scale).abs() > 0.001 => unsafe {
@@ -136,11 +130,6 @@ fn with<T>(scale: Option<f32>, f: impl FnOnce(&mut Tr) -> T) -> Option<T> {
     }
 }
 
-fn sized(tr: &mut Tr, px: f32) -> HFONT {
-    let px = (px.round() as i32).clamp(6, 240);
-    *tr.sized.entry(px).or_insert_with(|| make_font(px, 600))
-}
-
 unsafe fn measure_with(tr: &Tr, font: HFONT, s: &str) -> (i32, i32) {
     let w: Vec<u16> = s.encode_utf16().collect();
     SelectObject(tr.dc, font);
@@ -153,13 +142,9 @@ unsafe fn draw_with(
     tr: &Tr,
     font: HFONT,
     buf: &mut [u8],
-    bw: i32,
-    bh: i32,
-    x: i32,
-    y: i32,
+    [bw, bh, x, y]: [i32; 4],
     s: &str,
-    rgb: u32,
-    alpha: u8,
+    (rgb, alpha): (u32, u8),
 ) {
     let w: Vec<u16> = s.encode_utf16().collect();
     SelectObject(tr.dc, font);
@@ -175,8 +160,8 @@ unsafe fn draw_with(
             .unwrap_or(s.len());
         let (a, b) = s.split_at(half);
         let first = measure_with(tr, font, a).0;
-        draw_with(tr, font, buf, bw, bh, x, y, a, rgb, alpha);
-        draw_with(tr, font, buf, bw, bh, x + first, y, b, rgb, alpha);
+        draw_with(tr, font, buf, [bw, bh, x, y], a, (rgb, alpha));
+        draw_with(tr, font, buf, [bw, bh, x + first, y], b, (rgb, alpha));
         return;
     }
     let (tw, th) = (sz.cx.min(SW), sz.cy.min(SH));
@@ -227,7 +212,7 @@ unsafe fn draw_with(
 
 /// Width and height of the text in pixels.
 pub fn measure(s: &str, font: Font, scale: f32) -> (i32, i32) {
-    with(Some(scale), |t| unsafe {
+    with(scale, |t| unsafe {
         measure_with(t, t.fonts[font as usize], s)
     })
     .unwrap_or((0, 0))
@@ -236,33 +221,20 @@ pub fn measure(s: &str, font: Font, scale: f32) -> (i32, i32) {
 /// Draws the text with its top-left corner at (x, y) into a BGRA buffer of bw x bh pixels.
 pub fn draw(
     buf: &mut [u8],
-    bw: i32,
-    bh: i32,
-    x: i32,
-    y: i32,
+    [bw, bh, x, y]: [i32; 4],
     s: &str,
     font: Font,
-    rgb: u32,
-    alpha: u8,
+    (rgb, alpha): (u32, u8),
     scale: f32,
 ) {
-    with(Some(scale), |t| unsafe {
-        draw_with(t, t.fonts[font as usize], buf, bw, bh, x, y, s, rgb, alpha)
-    });
-}
-
-/// The same for text of any height in pixels (the text tool).
-pub fn measure_px(s: &str, px: f32) -> (i32, i32) {
-    with(None, |t| unsafe {
-        let f = sized(t, px);
-        measure_with(t, f, s)
-    })
-    .unwrap_or((0, 0))
-}
-
-pub fn draw_px(buf: &mut [u8], bw: i32, bh: i32, x: i32, y: i32, s: &str, px: f32, rgb: u32) {
-    with(None, |t| unsafe {
-        let f = sized(t, px);
-        draw_with(t, f, buf, bw, bh, x, y, s, rgb, 255)
+    with(scale, |t| unsafe {
+        draw_with(
+            t,
+            t.fonts[font as usize],
+            buf,
+            [bw, bh, x, y],
+            s,
+            (rgb, alpha),
+        )
     });
 }

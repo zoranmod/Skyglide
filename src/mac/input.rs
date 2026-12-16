@@ -41,6 +41,7 @@ thread_local! {
     static TAP:Cell<Ref>=const{Cell::new(null())};
     static BUTTONS:Cell<u32>=const{Cell::new(0)};
     static FLAGS:Cell<u64>=const{Cell::new(0)};
+    static MODIFIERS:Cell<keys::Modifiers>=Cell::new(keys::Modifiers::default());
     static HIDDEN:Cell<bool>=const{Cell::new(false)};
     static PARKED:Cell<Option<Parking>>=const{Cell::new(None)};
     static SHIELD:RefCell<Option<Surface>>=const{RefCell::new(None)};
@@ -262,16 +263,6 @@ impl Drop for Tap {
         }
     }
 }
-fn modifier(k: u16) -> u64 {
-    match k {
-        56 | 60 => 1 << 17,
-        59 | 62 => 1 << 18,
-        58 | 61 => 1 << 19,
-        54 | 55 => 1 << 20,
-        57 => 1 << 16,
-        _ => 0,
-    }
-}
 // Swallow motion even when AppKit re-enters the event tap during a paint.
 // Key handling (especially the escape shortcut) stays independent.
 fn suppress_pointer(kind: u32, parked: bool, handled: Option<bool>) -> bool {
@@ -398,7 +389,7 @@ extern "C" fn event(_: Ref, kind: u32, e: Ref, _: *mut c_void) -> Ref {
                 return false;
             };
             let on = if kind == 12 {
-                CGEventGetFlags(e) & modifier(key) != 0
+                app.engine.mac_modifier(key, scan, CGEventGetFlags(e))
             } else {
                 kind == 10
             };
@@ -619,7 +610,7 @@ pub fn apply(op: Effect) -> bool {
                 let (t, b) = match BUTTONS.with(Cell::get).trailing_zeros() {
                     0 => (6, 0),
                     1 => (7, 1),
-                    2..=4 => (27, 2),
+                    button @ 2..=4 => (27, button),
                     _ => (5, 0),
                 };
                 let e = CGEventCreateMouseEvent(null(), t, ns(p), b);
@@ -635,8 +626,11 @@ pub fn apply(op: Effect) -> bool {
                 let Some(k) = keys::to_mac(scan) else {
                     return true;
                 };
-                let bit = modifier(k);
-                FLAGS.with(|v| v.set(if on { v.get() | bit } else { v.get() & !bit }));
+                MODIFIERS.with(|state| {
+                    let mut keys = state.get();
+                    FLAGS.set(keys.change(k, on));
+                    state.set(keys);
+                });
                 post(CGEventCreateKeyboardEvent(null(), k, on))
             }
             Effect::Press(Held::Button(btn), down) => {

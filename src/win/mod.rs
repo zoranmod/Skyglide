@@ -469,6 +469,9 @@ impl Host {
         }
     }
     unsafe fn tick(&mut self) {
+        if self.tray_retry.is_none() {
+            crate::update::rollback::started();
+        }
         input::flush_releases(&mut self.app);
         if !self.app.open && self.fly.is_some() {
             self.close();

@@ -4,7 +4,7 @@
 
 Move your mouse past the edge of one computer and keep working on another. SkyGlide lives in the Windows system tray or macOS menu bar. It runs on your local network, with optional keyboard sharing and no account or cloud relay.
 
-**[Download the 0.1.19 preview](https://github.com/zoranmod/Skyglide/releases/tag/v0.1.19)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
+**[Download SkyGlide 1.0.0](https://github.com/zoranmod/Skyglide/releases/tag/v1.0.0)** · [All releases](https://github.com/zoranmod/Skyglide/releases) · [Testing checklist](docs/TESTING.md) · [Report a problem](https://github.com/zoranmod/Skyglide/issues/new)
 
 ### A layout that fits your desk
 
@@ -47,14 +47,14 @@ I've tested SkyGlide on the two computers I have. I'd love help testing larger s
 
 ## Install
 
-> **Before trying the Mac preview** — Apple has not notarized this build. Gatekeeper can block both the installer and the ZIP app. Keep system protections enabled. Public updates do not need a private signing certificate or access to the developer’s Mac.
+> **Before installing on Mac** — Apple has not notarized this build. Gatekeeper can block both the installer and the ZIP app. Keep system protections enabled. Public updates do not need a private signing certificate or access to the developer’s Mac.
 
 Quit any running copy before using a standalone installer. Use one copy per computer. Installers leave existing names, settings and pairings in your profile.
 
-- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 0.1.19** and **Install 0.1.19 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v0.1.19/SkyGlide-0.1.19-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
-- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v0.1.19/SkyGlide-0.1.19-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
+- **Windows x64** — In SkyGlide, open **Settings → Check for updates**, then choose **Download 1.0.0** and **Install 1.0.0 and restart**. For a new installation, [download Windows Setup](https://github.com/zoranmod/Skyglide/releases/download/v1.0.0/SkyGlide-1.0.0-Windows-Setup.exe). Setup installs in `%LOCALAPPDATA%\Programs\SkyGlide` and adds a Start menu shortcut for this user. If you prefer the portable EXE, keep it in a writable folder and skip Setup.
+- **macOS 13 or later** — [Download the Mac installer](https://github.com/zoranmod/Skyglide/releases/download/v1.0.0/SkyGlide-1.0.0-macOS-Installer.pkg). Open the PKG and follow Installer. Open **Finder → Applications → SkyGlide** afterwards. The app supports Apple silicon and Intel. If you were running it from Downloads, use the Applications copy from now on.
 
-The in-app updater verifies an Ed25519 signature for each platform. The Windows preview has no Authenticode publisher certificate. The public Mac preview is ad hoc signed, the PKG is unsigned and neither is notarized by Apple. macOS may block the package or request fresh input permissions. Keep system protections enabled. If your Mac uses a locally certificate-signed build, keep the same identity when upgrading. Its updater will reject a replacement with an ad hoc signature.
+The in-app updater verifies an Ed25519 signature for each platform. The Windows build has no Authenticode publisher certificate. The public Mac app is ad hoc signed, the PKG is unsigned and neither is notarized by Apple. macOS may block the package or request fresh input permissions. Keep system protections enabled. If your Mac uses a locally certificate-signed build, keep the same identity when upgrading. Its updater will reject a replacement with an ad hoc signature.
 
 ## Set up
 
@@ -78,7 +78,7 @@ When several movements arrive together, SkyGlide processes each movement and dis
 
 The computer with the physical mouse or trackpad sets resistance in both directions when both apps are updated. An older computer can still connect, but its own physical mouse can leave its screen immediately and its app cannot draw the pressure preview. Reduced motion hides the animation without changing how much movement you need.
 
-In builds from this source, moving the receiving computer's own pointer returns control to that computer. It releases any forwarded buttons and keys and ignores late input from the previous session. Crossing preserves relative height at the sides and relative width at the top and bottom. Manual selection in the panel starts at the center.
+In builds from this source, moving the receiving computer's own pointer returns control to that computer. It releases any forwarded buttons and keys and ignores late input from the previous session. Crossing preserves relative height at the sides and relative width at the top and bottom, including displays that share an outer edge. When the pointer crosses from A through B to C, moving the physical mouse on B restores local control of B without interrupting A’s control of C. Manual selection in the panel starts at the center.
 
 For coordinated hiding, check the build label at the bottom of **Settings** on both computers. After an automatic return or a change of mouse, the hidden computer waits for the other computer to hide its pointer before showing its own. A brief pause prevents accidental switching when both mice are moving. A drag keeps control until the button is released. A first click on a hidden desktop requests control without activating anything underneath. Losing the connection restores local control. On macOS, SkyGlide parks the pointer at the far right edge and covers its tip with a small panel that displays a transparent cursor. The panel steps aside for local keystrokes and returns on pointer motion. A stationary cursor can be visible at the edge during local typing. Older versions can connect but do not support the full handoff.
 
@@ -96,7 +96,7 @@ Your own SkyGlide name is shared with paired computers on reconnect. Saving a ne
 
 ## Updates and local data
 
-Open **Settings → Check for updates**. When a newer version is offered, choose **Download**, then **Install and restart**. Checks are manual. Version 0.x can receive newer numeric 0.x previews. SkyGlide downloads its own platform package from GitHub over HTTPS and verifies the signed file name, length and SHA-256 with the embedded Ed25519 public key. Updates keep a `.previous` copy next to the app and require write access to that folder. macOS permissions may need to be granted again after replacing an ad hoc signed app.
+Open **Settings → Check for updates**. When a newer version is offered, choose **Download**, then **Install and restart**. Checks are manual. Version 0.1.19 can upgrade directly to 1.0.0. Stable releases skip previews. SkyGlide downloads its own platform package from GitHub over HTTPS and verifies the signed file name, length and SHA-256 with the embedded Ed25519 public key. Updates require write access to the app folder. Builds with automatic backup rotation keep the last working copy in a folder named `.<app-name>.skyglide-backups` beside the app. Only a successful start of the replacement retires older confirmed copies from that updater. Existing standalone `.previous` files stay untouched. macOS permissions may need to be granted again after replacing an ad hoc signed app.
 
 Your display names, preferences, device keys and pairings live in a single per-user file. Keep it private and separate from the application. Do not share it in bug reports or copy it to another computer.
 
@@ -105,7 +105,7 @@ Your display names, preferences, device keys and pairings live in a single per-u
 
 ## Platform notes
 
-- **Windows** — Run SkyGlide as a normal user. Opening it again brings back the panel. If the icon is hidden, open the arrow by the clock and drag SkyGlide onto the taskbar. If Windows asks, allow your private network only. Elevated windows and the secure desktop are outside the scope of this preview.
+- **Windows** — Run SkyGlide as a normal user. Opening it again brings back the panel. If the icon is hidden, open the arrow by the clock and drag SkyGlide onto the taskbar. If Windows asks, allow your private network only. Elevated windows and the secure desktop are outside the scope of SkyGlide.
 - **macOS** — Open the copy in Applications and allow Local Network for pairing. When connected to a paired computer, click the warning in the SkyGlide panel to request mouse and keyboard event access. On macOS 27.0–27.2.x look under **Privacy & Security → Device Control and Data Access**. On earlier systems the pane is called **Accessibility**. From 27.3, follow the system prompt for event control under **System & App Protection Override** and limit access to the apps you need. Only grant input access to a build you trust. SkyGlide does not require Full Disk Access or Screen Recording.
 - **If a Mac permission looks enabled but the warning remains** — An enabled entry can refer to an older signature. Switching it off and on can leave the old signature in place. If you trust the installed copy, quit SkyGlide, select its name in the affected list, use **−** to remove only that entry, then **+** to add **Applications → SkyGlide**. Confirm the system prompt and reopen that copy. On systems without these controls, follow the system prompt. See [Apple's signing guide](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) and [macOS 27.3 privacy changes](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes).
 - **If the mouse works but keys or double Esc do not** — Check **Input Monitoring** separately. macOS can allow mouse events while filtering out key presses and releases. Only approve keyboard access for an app you trust.

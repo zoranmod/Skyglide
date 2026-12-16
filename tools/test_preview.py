@@ -6,8 +6,10 @@ from tools import preview as p
 
 
 class Gate(unittest.TestCase):
+    version = "0.1.9"
+    preview = True
+
     def setUp(self):
-        self.version = "0.1.9"
         self.sha = "c" * 40
         packages = {f"SkyGlide-{self.version}-{s}": bytes([i]) * 1024 for i, s in enumerate(p.SUFFIXES)}
         manifest = {n: dict(sha256=p.digest(b), size=len(b)) for n, b in packages.items()}
@@ -16,7 +18,7 @@ class Gate(unittest.TestCase):
                        for i, (n, b) in enumerate(packages.items())]
         self.files = list(packages.values())
         self.release = dict(tag_name="v" + self.version, target_commitish=self.sha, id=17,
-                            prerelease=True, draft=True, assets=self.assets)
+                            prerelease=self.preview, draft=True, assets=self.assets)
         self.actions = []
         self.patch(p, "api", side_effect=self.request)
         self.patch(p, "check_manifest", return_value=manifest)
@@ -40,8 +42,11 @@ class Gate(unittest.TestCase):
             self.assets[-1]["name"] = p.READY
             self.actions.append("rename")
         if endpoint == "releases/17" and args:
+            self.assertEqual(args, ("-X", "PATCH", "-F", "draft=false",
+                                   "-F", "prerelease=" + str(self.preview).lower(),
+                                   "-f", "make_latest=" + str(not self.preview).lower()))
             self.actions.append("publish")
-            return dict(draft=False, tag_name="v" + self.version, html_url="fixture")
+            return dict(draft=False, prerelease=self.preview, tag_name="v" + self.version, html_url="fixture")
         return deepcopy(self.release)
 
     def run_gate(self, **kwargs):
@@ -75,6 +80,12 @@ class Gate(unittest.TestCase):
         self.run_gate(publish=True)
         self.assertEqual(self.actions, ["prepare", "rename", "publish"])
 
+    def test_rejects_wrong_channel(self):
+        self.release["prerelease"] = not self.preview
+        with self.assertRaises(ValueError):
+            self.run_gate(publish=True)
+        self.assertFalse(self.actions)
+
     def test_ignores_published_and_changed_assets(self):
         self.release["draft"] = False
         with self.assertRaises(ValueError):
@@ -92,3 +103,8 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_gate()
         self.assertFalse(self.actions)
+
+
+class StableGate(Gate):
+    version = "1.0.0"
+    preview = False

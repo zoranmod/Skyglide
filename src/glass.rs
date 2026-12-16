@@ -1,5 +1,4 @@
 // Adapted from Skyshot 0683cde (zoranmod), GPL-3.0-or-later.
-#![allow(dead_code)]
 //! The see-through material from Skyfold: what is behind shows through, blurred, under a dark
 //! tint with a hairline edge and a soft shadow.
 
@@ -13,6 +12,7 @@ pub use crate::win::layer::Layer;
 const DOWN: usize = 4;
 
 /// A blurred, quarter-size copy of the rectangle (x, y, w, h) of a BGRA image.
+#[cfg(any(windows, test))]
 pub fn backdrop(
     src: &[u8],
     sw: usize,
@@ -141,10 +141,7 @@ pub fn backdrop(
 pub fn panel(
     pm: &mut PixmapMut,
     bd: Option<&Pixmap>,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+    [x, y, w, h]: [f32; 4],
     r: f32,
     sc: f32,
     tint: u8,
@@ -153,10 +150,7 @@ pub fn panel(
     shadow(pm, x, y, w, h, r, sc);
     stroke_rrect(
         pm,
-        x - 1.0,
-        y - 1.0,
-        w + 2.0,
-        h + 2.0,
+        [x - 1.0, y - 1.0, w + 2.0, h + 2.0],
         r + 1.0,
         1.0,
         0x000000,
@@ -165,9 +159,9 @@ pub fn panel(
     let Some(path) = rrect(x, y, w, h, r) else {
         return;
     };
-    fill(pm, bd, &path, x, y, w, h, sc, tint);
+    fill(pm, bd, &path, [x, y, w, h], sc, tint);
     // One hairline of one physical pixel, which also follows the rounded corners.
-    stroke_rrect(pm, x, y, w, h, r, 1.0, layer(), la(30));
+    stroke_rrect(pm, [x, y, w, h], r, 1.0, layer(), la(30));
 }
 
 /// The panel's shadow: fourteen soft layers, each drawn round the panel only (the glass covers
@@ -180,8 +174,9 @@ pub fn panel(
 /// taller panel repeats its middle column and row: a toolbar growing open, or a window whose
 /// height glides, asks for a new size every frame and still draws no new shadow.
 fn shadow(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, sc: f32) {
+    type Shadow = ([i32; 6], usize, Vec<u8>);
     thread_local! {
-        static KEPT: std::cell::RefCell<Vec<([i32; 6], usize, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
+        static KEPT: std::cell::RefCell<Vec<Shadow>> = const { std::cell::RefCell::new(Vec::new()) };
     }
     let reach = 28.0 * sc;
     let (ox, oy) = ((x - reach).floor(), (y - reach).floor());
@@ -249,10 +244,7 @@ fn shadow(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, sc: f32) {
                         }
                         _ => fill_rrect(
                             &mut p,
-                            x - g,
-                            y - g + 8.0 * sc,
-                            w + 2.0 * g,
-                            h + 2.0 * g,
+                            [x - g, y - g + 8.0 * sc, w + 2.0 * g, h + 2.0 * g],
                             r + g,
                             0x000000,
                             a,
@@ -307,7 +299,7 @@ fn shadow(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, sc: f32) {
         let cols = &cols[(l - ox) as usize..(rt - ox) as usize];
         rows_par(pm.data_mut(), pw, [l, t, rt, b], |i, line| {
             let from = &dense[rows[(t - oy) as usize + i] * cw..][..cw];
-            for (px, &c) in line.chunks_exact_mut(4).zip(cols) {
+            for (px, &c) in line.as_chunks_mut::<4>().0.iter_mut().zip(cols) {
                 let a = from[c];
                 if a == 0 {
                     continue;
@@ -328,14 +320,11 @@ pub fn fill(
     pm: &mut PixmapMut,
     bd: Option<&Pixmap>,
     path: &Path,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+    [x, y, w, h]: [f32; 4],
     sc: f32,
     tint: u8,
 ) {
-    fill_lit(pm, bd, path, x, y, w, h, sc, tint, None);
+    fill_lit(pm, bd, path, [x, y, w, h], sc, tint, None);
 }
 
 /// `fill` with a sheen over it, as light falls on the glass from above: white, `sheen.2` of 255
@@ -350,10 +339,7 @@ pub fn fill_lit(
     pm: &mut PixmapMut,
     bd: Option<&Pixmap>,
     path: &Path,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+    [x, y, w, h]: [f32; 4],
     sc: f32,
     tint: u8,
     sheen: Option<(f32, f32, u8)>,
@@ -379,9 +365,11 @@ pub fn fill_lit(
                 SpreadMode::Pad,
                 Transform::identity(),
             ) {
-                let mut pt = Paint::default();
-                pt.anti_alias = true;
-                pt.shader = sh;
+                let pt = Paint {
+                    anti_alias: true,
+                    shader: sh,
+                    ..Paint::default()
+                };
                 pm.fill_path(path, &pt, FillRule::Winding, Transform::identity(), None);
             }
         }
@@ -488,7 +476,7 @@ pub fn fill_lit(
             })
             .unwrap_or(0);
         let cov = &cover[i * mw..(i + 1) * mw];
-        for (j, (px, &c)) in line.chunks_exact_mut(4).zip(cov).enumerate() {
+        for (j, (px, &c)) in line.as_chunks_mut::<4>().0.iter_mut().zip(cov).enumerate() {
             if c == 0 {
                 continue;
             }
@@ -526,6 +514,7 @@ pub fn fill_lit(
 /// `alpha` of 255, as if filled with black one after the other. The shapes are worked out side
 /// by side on the helper threads and laid down in one pass (six fills the size of an arc of
 /// the ring, one after the other, were most of a frame while the arc opened).
+#[cfg(test)]
 pub fn shade(pm: &mut PixmapMut, layers: &[Path], alpha: u8) {
     let (pw, ph) = (pm.width() as i32, pm.height() as i32);
     let (mut l, mut t, mut r, mut b) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
@@ -567,7 +556,7 @@ pub fn shade(pm: &mut PixmapMut, layers: &[Path], alpha: u8) {
     rows_par(pm.data_mut(), pw, [l, t, r, b], |i, line| {
         for m in &covers {
             let cov = &m.data()[i * mw..(i + 1) * mw];
-            for (px, &c) in line.chunks_exact_mut(4).zip(cov) {
+            for (px, &c) in line.as_chunks_mut::<4>().0.iter_mut().zip(cov) {
                 if c == 0 {
                     continue;
                 }
@@ -589,6 +578,7 @@ pub fn shade(pm: &mut PixmapMut, layers: &[Path], alpha: u8) {
 /// Whether the rectangle `r` (left, top, right, bottom) of `data`, a picture `w` pixels wide,
 /// holds just what `kept` holds (its rows one after the other): looked at on all cores, without
 /// a copy made first.
+#[cfg(test)]
 pub fn rows_same(data: &[u8], w: i32, r: [i32; 4], kept: &[u8]) -> bool {
     let [l, t, rr, b] = r;
     let (stride, row, h) = (
@@ -637,11 +627,13 @@ pub fn rows_par(data: &mut [u8], w: i32, r: [i32; 4], f: impl Fn(usize, &mut [u8
     let (start, lx) = ((t * w) as usize * 4, (l * 4) as usize);
     let end = (start + stride * h).min(data.len());
     let region = &mut data[start..end];
-    let cores = if row * h < 600_000 {
-        1
-    } else {
-        helpers::count() + 1
-    };
+    if row * h < 600_000 || helpers::count() == 0 {
+        for (i, line) in region.chunks_mut(stride).enumerate() {
+            f(i, &mut line[lx..lx + row]);
+        }
+        return;
+    }
+    let cores = helpers::count() + 1;
     let per = h.div_ceil(cores);
     let parts: Vec<std::sync::Mutex<&mut [u8]>> = region
         .chunks_mut(stride * per)
@@ -659,9 +651,7 @@ pub fn rows_par(data: &mut [u8], w: i32, r: [i32; 4], f: impl Fn(usize, &mut [u8
     helpers::run(parts.len(), &band);
 }
 
-/// Threads that wait for rows to work on. They are started once and kept: a frame asks for
-/// them several times (the ring's shadow, each of its bands, its see-through far side), and
-/// starting eight threads each time cost more than the rows themselves.
+/// Large panel surfaces share a pool. Small fills never initialise it.
 mod helpers {
     use std::collections::VecDeque;
     use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -790,7 +780,7 @@ mod tests {
     /// A made-up picture with colour and contrast in it.
     fn page(w: u32, h: u32) -> Pixmap {
         let mut p = Pixmap::new(w, h).unwrap();
-        for (i, q) in p.data_mut().chunks_exact_mut(4).enumerate() {
+        for (i, q) in p.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = (i as u32 % w, i as u32 / w);
             q.copy_from_slice(&[
                 (x * 3 % 251) as u8,
@@ -827,36 +817,37 @@ mod tests {
                 &mut a.as_mut(),
                 Some(&bd),
                 &path,
-                30.0,
-                20.0,
-                w,
-                h,
+                [30.0, 20.0, w, h],
                 1.0,
                 160,
                 sheen,
             );
             // the three fills, as they were
             let mut pm = b.as_mut();
-            let mut p = Paint::default();
-            p.anti_alias = true;
-            p.shader = Pattern::new(
-                bd.as_ref(),
-                SpreadMode::Pad,
-                FilterQuality::Bilinear,
-                1.0,
-                Transform::from_scale(DOWN as f32, DOWN as f32).post_translate(30.0, 20.0),
-            );
+            let p = Paint {
+                anti_alias: true,
+                shader: Pattern::new(
+                    bd.as_ref(),
+                    SpreadMode::Pad,
+                    FilterQuality::Bilinear,
+                    1.0,
+                    Transform::from_scale(DOWN as f32, DOWN as f32).post_translate(30.0, 20.0),
+                ),
+                ..Paint::default()
+            };
             pm.fill_path(&path, &p, FillRule::Winding, Transform::identity(), None);
             let d = bd.data();
             let n = (d.len() / 4) as u64;
             let keep = (1.0 - (w.min(h) - 192.0) / 288.0).clamp(0.22, 1.0);
             let mut m = [0u64; 3];
-            for q in d.chunks_exact(4) {
+            for q in d.as_chunks::<4>().0 {
                 m = [m[0] + q[0] as u64, m[1] + q[1] as u64, m[2] + q[2] as u64];
             }
             if keep < 1.0 {
-                let mut avg = Paint::default();
-                avg.anti_alias = true;
+                let mut avg = Paint {
+                    anti_alias: true,
+                    ..Paint::default()
+                };
                 avg.set_color_rgba8(
                     (m[0] / n) as u8,
                     (m[1] / n) as u8,
@@ -866,7 +857,9 @@ mod tests {
                 pm.fill_path(&path, &avg, FillRule::Winding, Transform::identity(), None);
             }
             let lum = d
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| (p[0] as u32 + p[1] as u32 * 2 + p[2] as u32) / 4)
                 .sum::<u32>()
                 / n as u32;
@@ -888,16 +881,18 @@ mod tests {
                     GradientStop::new(0.0, col(0xffffff, alpha)),
                     GradientStop::new(0.4, col(0xffffff, 0)),
                 ];
-                let mut pt = Paint::default();
-                pt.anti_alias = true;
-                pt.shader = LinearGradient::new(
-                    Point::from_xy(0.0, top),
-                    Point::from_xy(0.0, top + height),
-                    stops,
-                    SpreadMode::Pad,
-                    Transform::identity(),
-                )
-                .unwrap();
+                let pt = Paint {
+                    anti_alias: true,
+                    shader: LinearGradient::new(
+                        Point::from_xy(0.0, top),
+                        Point::from_xy(0.0, top + height),
+                        stops,
+                        SpreadMode::Pad,
+                        Transform::identity(),
+                    )
+                    .unwrap(),
+                    ..Paint::default()
+                };
                 pm.fill_path(&path, &pt, FillRule::Winding, Transform::identity(), None);
             }
             assert!(worst(&a, &b) <= 2, "{w} by {h}: off by {}", worst(&a, &b));
@@ -1094,7 +1089,11 @@ mod tests {
                     }
                 }
             }
-            for (i, (p, q)) in a.iter().zip(bd.data().chunks_exact(4)).enumerate() {
+            for (i, (p, q)) in a
+                .iter()
+                .zip(bd.data().as_chunks::<4>().0.iter())
+                .enumerate()
+            {
                 let h = (i as u32)
                     .wrapping_mul(2654435761)
                     .rotate_left(13)

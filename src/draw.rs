@@ -1,5 +1,4 @@
 // Adapted from Skyshot 0683cde (zoranmod), GPL-3.0-or-later.
-#![allow(dead_code)]
 //! Drawing with tiny-skia. Buffers are BGRA as Windows wants them, so colours swap R and B.
 
 use tiny_skia::*;
@@ -38,21 +37,6 @@ pub fn muted() -> u32 {
     pick(0xb3bbc6, 0x566070, 0xb0b7c1)
 }
 
-/// Secondary text under the mouse.
-pub fn muted_hot() -> u32 {
-    pick(0xc5cdd7, 0x394150, 0xc8ced6)
-}
-
-/// The quietest text (version, shortcuts).
-pub fn faint() -> u32 {
-    pick(0x959ca6, 0x6b7480, 0x8e959f)
-}
-
-/// Text and icons that cannot be used right now.
-pub fn dimmed() -> u32 {
-    pick(0x7a8492, 0x9aa2ad, 0x6f7781)
-}
-
 /// The icon of the tool in use, on its accent tile.
 pub fn tool_ink() -> u32 {
     pick(0xcfe2ff, 0x0b4fae, 0xcfe2ff)
@@ -89,33 +73,7 @@ pub const ACCENT: u32 = 0x4a90ff;
 /// (on `ACCENT` itself it was 3.1 to 1, too little for small words). `ACCENT` stays for what
 /// carries no words: glows, outlines, the hover tile, sliders and switches.
 pub const ACCENT_FILL: u32 = 0x2466c9;
-/// How much white a main button takes on while it is pointed at (of 255): as much as leaves
-/// its white word above 4.5 to 1.
-pub const FILL_LIT: u8 = 20;
-
-/// How far apart two colours are in lightness, as WCAG counts it: 1 (the same) to 21 (black on
-/// white). Small words want 4.5 or more.
-#[cfg(test)]
-pub fn contrast(a: u32, b: u32) -> f32 {
-    let lum = |rgb: u32| {
-        let ch = |v: u32| {
-            let c = (v & 0xff) as f32 / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * ch(rgb >> 16) + 0.7152 * ch(rgb >> 8) + 0.0722 * ch(rgb)
-    };
-    let (la, lb) = (lum(a), lum(b));
-    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
-}
 pub const RED: u32 = 0xff453a;
-/// The fill behind white words on a button that removes or ends something, as `ACCENT_FILL`
-/// is for the accent: red's own hue, darker, so that white on it reads at 5.5 to 1 (on `RED`
-/// itself it was 3.4 to 1). `RED` stays for what carries no words: glows, the hover tile.
-pub const RED_FILL: u32 = 0xc4302b;
 
 /// The words and the icon (`Icon::Warn`) of something that went wrong, the same in every
 /// window: a red that reads at 4.5 to 1 or more on the theme's glass (the bright `RED` did
@@ -177,6 +135,7 @@ pub fn rrect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
 }
 
 /// A freeform outline as a closed path, moved by (dx, dy); None with fewer than three points.
+#[cfg(test)]
 pub fn outline_path(pts: &[(f32, f32)], dx: f32, dy: f32) -> Option<Path> {
     if pts.len() < 3 {
         return None;
@@ -190,16 +149,8 @@ pub fn outline_path(pts: &[(f32, f32)], dx: f32, dy: f32) -> Option<Path> {
     pb.finish()
 }
 
-/// How much of each pixel of a w x h picture lies inside the outline (moved by (dx, dy)), 0
-/// to 255, with a smooth edge; where the outline crosses itself, all it goes around is inside.
-pub fn outline_cover(pts: &[(f32, f32)], dx: f32, dy: f32, w: u32, h: u32) -> Option<Vec<u8>> {
-    let path = outline_path(pts, dx, dy)?;
-    let mut mask = Mask::new(w, h)?;
-    mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
-    Some(mask.data().to_vec())
-}
-
 /// A freeform outline drawn as a line, with a dark edge under it so it shows on any picture.
+#[cfg(test)]
 pub fn stroke_outline(pm: &mut PixmapMut, pts: &[(f32, f32)], width: f32, rgb: u32) {
     if let Some(p) = outline_path(pts, 0.0, 0.0) {
         let under = Stroke {
@@ -223,41 +174,7 @@ pub fn stroke_outline(pm: &mut PixmapMut, pts: &[(f32, f32)], width: f32, rgb: u
     }
 }
 
-/// A line drawn by hand that is not closed yet, drawn as `stroke_outline` draws an outline.
-pub fn stroke_open(pm: &mut PixmapMut, pts: &[(f32, f32)], width: f32, rgb: u32) {
-    if pts.len() < 2 {
-        return;
-    }
-    let mut pb = PathBuilder::new();
-    pb.move_to(pts[0].0, pts[0].1);
-    for &(x, y) in &pts[1..] {
-        pb.line_to(x, y);
-    }
-    if let Some(p) = pb.finish() {
-        let under = Stroke {
-            width: width + 2.0,
-            line_join: LineJoin::Round,
-            line_cap: LineCap::Round,
-            ..Default::default()
-        };
-        pm.stroke_path(
-            &p,
-            &paint(0x000000, 110),
-            &under,
-            Transform::identity(),
-            None,
-        );
-        let st = Stroke {
-            width,
-            line_join: LineJoin::Round,
-            line_cap: LineCap::Round,
-            ..Default::default()
-        };
-        pm.stroke_path(&p, &paint(rgb, 255), &st, Transform::identity(), None);
-    }
-}
-
-pub fn fill_rrect(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, rgb: u32, a: u8) {
+pub fn fill_rrect(pm: &mut PixmapMut, [x, y, w, h]: [f32; 4], r: f32, rgb: u32, a: u8) {
     if let Some(p) = rrect(x, y, w, h, r) {
         pm.fill_path(
             &p,
@@ -270,17 +187,7 @@ pub fn fill_rrect(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, rg
 }
 
 /// A hairline (or thicker) stroke that sits just inside the given rectangle.
-pub fn stroke_rrect(
-    pm: &mut PixmapMut,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    r: f32,
-    sw: f32,
-    rgb: u32,
-    a: u8,
-) {
+pub fn stroke_rrect(pm: &mut PixmapMut, [x, y, w, h]: [f32; 4], r: f32, sw: f32, rgb: u32, a: u8) {
     let h2 = sw / 2.0;
     if let Some(p) = rrect(x + h2, y + h2, w - sw, h - sw, (r - h2).max(0.01)) {
         let stroke = Stroke {
@@ -291,16 +198,9 @@ pub fn stroke_rrect(
     }
 }
 
-/// The glowing tile under what the pointer is on, the same everywhere in Skyshot (the capture's
-/// toolbar and round menu, the panel, Settings, the history, Devices, the welcome): the accent
-/// colour (red for what ends or records) with a soft glow round it. `on` is how much it shows
-/// (0 to 1); `strong` for a single button, softer for a whole row; `sc` the scaling.
 pub fn hover_tile(
     pm: &mut PixmapMut,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+    [x, y, w, h]: [f32; 4],
     r: f32,
     on: f32,
     danger: bool,
@@ -331,13 +231,10 @@ pub fn hover_tile(
         }
     }
     let fill = if strong { 110.0 } else { 52.0 } * k;
-    fill_rrect(pm, x, y, w, h, r, hl, (fill * on) as u8);
+    fill_rrect(pm, [x, y, w, h], r, hl, (fill * on) as u8);
     stroke_rrect(
         pm,
-        x,
-        y,
-        w,
-        h,
+        [x, y, w, h],
         r,
         1.0,
         edge,
@@ -354,23 +251,6 @@ pub fn lit_colors(danger: bool) -> (u32, u32, f32) {
     } else {
         (hl, if danger { 0xff8a80 } else { 0x97c0ff }, 1.0)
     }
-}
-
-/// The colour of an icon on a lit tile: white on the dark themes; on the light one, where the
-/// tile is pale, a deep blue (a deep red on a red tile).
-pub fn lit_ink(danger: bool) -> u32 {
-    match (theme() == 1, danger) {
-        (true, true) => 0xb3261e,
-        (true, false) => 0x0d5be0,
-        _ => 0xffffff,
-    }
-}
-
-/// The tile under what is in use (the tool, its variant): the accent, quieter than the hover tile.
-pub fn in_use_tile(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, on: f32) {
-    let (hl, edge, k) = lit_colors(false);
-    fill_rrect(pm, x, y, w, h, r, hl, (64.0 * k * on) as u8);
-    stroke_rrect(pm, x, y, w, h, r, 1.0, edge, (90.0 * on) as u8);
 }
 
 pub fn fill_rect(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, rgb: u32, a: u8) {
@@ -390,16 +270,6 @@ pub fn fill_circle(pm: &mut PixmapMut, cx: f32, cy: f32, r: f32, rgb: u32, a: u8
             Transform::identity(),
             None,
         );
-    }
-}
-
-pub fn stroke_circle(pm: &mut PixmapMut, cx: f32, cy: f32, r: f32, w: f32, rgb: u32, a: u8) {
-    if let Some(p) = PathBuilder::from_circle(cx, cy, r) {
-        let stroke = Stroke {
-            width: w,
-            ..Default::default()
-        };
-        pm.stroke_path(&p, &paint(rgb, a), &stroke, Transform::identity(), None);
     }
 }
 

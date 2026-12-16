@@ -1626,3 +1626,184 @@ fn remote_held_diagonal_survives_a_clipped_final_sample_and_reacts_to_a_turn() {
         .iter()
         .any(|e| matches!(e, Effect::Send(_, Msg::Boundary(..)))));
 }
+
+#[test]
+fn aligned_displays_preserve_the_span_in_both_directions() {
+    for side in [Side::Right, Side::Left, Side::Top, Side::Bottom] {
+        let at = |along| {
+            if side.vertical() {
+                Point {
+                    x: along,
+                    y: if side == Side::Top { 0 } else { 899 },
+                }
+            } else {
+                Point {
+                    x: if side == Side::Left { 0 } else { 1599 },
+                    y: along,
+                }
+            }
+        };
+        let screen = |start, len| {
+            if side.vertical() {
+                Screen {
+                    x: start,
+                    y: 0,
+                    w: len,
+                    h: 900,
+                }
+            } else {
+                Screen {
+                    x: 0,
+                    y: start,
+                    w: 1600,
+                    h: len,
+                }
+            }
+        };
+        let mut screens = Screens(vec![screen(-900, 900), screen(0, 1200)]);
+        let delta = match side {
+            Side::Right => Point { x: 1, y: 0 },
+            Side::Left => Point { x: -1, y: 0 },
+            Side::Top => Point { x: 0, y: -1 },
+            Side::Bottom => Point { x: 0, y: 1 },
+        };
+        for coord in [-840, -100, 440, 1140] {
+            let edge = screens.edge(at(coord), delta).unwrap();
+            screens.0.reverse();
+            assert_eq!(side.along(screens.arrive(Some(edge))), coord);
+        }
+        // A gap has no active pixels. Select the nearer end consistently.
+        let gap = Screens(vec![screen(0, 600), screen(800, 600)]);
+        let target = gap.arrive(Some(Edge {
+            side,
+            height: 32768,
+        }));
+        assert_eq!(side.along(target), 800);
+    }
+}
+
+#[test]
+fn round_trip_returns_to_the_lower_display() {
+    let (mut a, mut b) = (new(), new());
+    a.screens.0.push(Screen {
+        x: 0,
+        y: 900,
+        w: 1600,
+        h: 900,
+    });
+    let t = Instant::now();
+    let p = Point { x: 1599, y: 1350 };
+    a.local_motion(&route(A), p, Point { x: 10, y: 0 }, false, t);
+    b.network(&route(B), A, sent(&mut a, B), t, true);
+    a.network(&route(A), B, sent(&mut b, A), t, true);
+    let t = t + Duration::from_millis(400);
+    assert!(a.forward(Input::Move(-10, 0)));
+    b.network(&route(B), A, sent(&mut a, B), t, true);
+    a.network(&route(A), B, sent(&mut b, A), t, true);
+    b.network(&route(B), A, sent(&mut a, B), t, true);
+    a.network(&route(A), B, sent(&mut b, A), t, true);
+    assert_eq!(p.y, a.cue.unwrap().point.y);
+    assert!(a.out.contains(&Effect::Warp(Point { x: 1595, y: p.y })));
+}
+
+#[test]
+fn transit_releases_the_previous_mouse_on_request_without_stopping_the_new_peer() {
+    for accepted in [true, false] {
+        let mut c = new();
+        let (mut a, mut b, t) = pair(false);
+        b.network(&route(B), A, Msg::Input(1, Input::Move(900, 0)), t, true);
+        a.network(&route(A), B, sent(&mut b, A), t, true);
+        let offer = sent(&mut a, C);
+        b.network(&route(B), A, sent(&mut a, B), t, true);
+        a.network(&route(A), B, sent(&mut b, A), t, true);
+        c.network(&route(C), A, offer, t, accepted);
+        a.network(&route(A), C, sent(&mut c, A), t, true);
+        assert!(b.hidden());
+        let at = t + Duration::from_millis(400);
+        b.local_move(&route(B), Point { x: 500, y: 600 }, -3, false, at);
+        a.network(&route(A), B, sent(&mut b, A), at, true);
+        let reply = sent(&mut a, B);
+        assert_eq!(reply, Msg::Stop(1));
+        b.network(&route(B), A, reply, at, true);
+        assert!(!b.hidden() && b.cursor_peer().is_none());
+        assert_eq!(a.sending(), accepted);
+        assert_eq!(a.peer, accepted.then_some(C));
+        assert_eq!(c.active(), accepted);
+    }
+}
+
+#[test]
+fn mac_modifier_pairs_release_independently_and_allow_an_edge_return() {
+    for (l, r, mask) in [(56, 60, 17), (59, 62, 18), (58, 61, 19), (54, 55, 20)] {
+        for (first, second) in [(l, r), (r, l)] {
+            let (mut a, mut b, t) = pair(true);
+            let mut modifiers = crate::keys::Modifiers::default();
+            let flag = 1u64 << mask;
+            for (key, flags, expected) in [
+                (l, flag, true),
+                (r, flag, true),
+                (first, flag, false),
+                (second, 0, false),
+            ] {
+                let scan = crate::keys::from_mac(key).unwrap();
+                let down = a.mac_modifier(key, scan, flags);
+                assert_eq!(down, expected);
+                assert!(a.forward(Input::Press(Held::Key(scan), down)));
+                b.network(&route(B), A, sent(&mut a, B), t, true);
+                assert_eq!(modifiers.change(key, down), flags);
+            }
+            assert!(a.held.is_empty() && b.held.is_empty());
+            b.network(&route(B), A, Msg::Input(1, Input::Move(-900, 0)), t, true);
+            assert!(matches!(sent(&mut b, A), Msg::Boundary(1, _)));
+        }
+    }
+}
+
+#[test]
+fn long_sleep_releases_input_and_old_packets_cannot_resume_the_session() {
+    let (mut a, mut b, t) = pair(true);
+    let held = [Held::Key(42), Held::Button(0)];
+    for key in held {
+        assert!(a.forward(Input::Press(key, true)));
+        b.network(&route(B), A, sent(&mut a, B), t, true);
+    }
+    b.out.clear();
+    let wake = t + Duration::from_secs(3600);
+    a.tick(wake);
+    b.tick(wake);
+    assert!(!a.hidden() && !a.active() && !b.hidden() && !b.active());
+    assert!(a.out.contains(&Effect::Unpark));
+    for key in held {
+        assert_eq!(
+            b.out
+                .iter()
+                .filter(|op| **op == Effect::Press(key, false))
+                .count(),
+            1
+        );
+    }
+    a.out.clear();
+    b.out.clear();
+    b.network(
+        &route(B),
+        A,
+        Msg::Input(1, Input::Move(100, 100)),
+        wake,
+        true,
+    );
+    assert!(b.out.is_empty());
+    let later = wake + Duration::from_secs(1);
+    a.start(&route(A), B, None, Point::default(), later);
+    b.network(&route(B), A, sent(&mut a, B), later, true);
+    a.network(&route(A), B, sent(&mut b, A), later, true);
+    assert!(a.sending() && b.active());
+    b.out.clear();
+    b.network(
+        &route(B),
+        A,
+        Msg::Input(1, Input::Press(held[0], true)),
+        later,
+        true,
+    );
+    assert!(b.out.is_empty() && b.held.is_empty());
+}

@@ -117,6 +117,49 @@ pub fn from_mac(key: u16) -> Option<u16> {
 pub fn to_mac(scan: u16) -> Option<u16> {
     TABLE.iter().find(|x| x.0 == scan).map(|x| x.1)
 }
+// macOS reports one flag for each pair of physical modifiers. Track
+// which side is down so releasing either side preserves its partner.
+#[cfg(any(test, target_os = "macos"))]
+const MODIFIERS: [(u16, u16, u64); 5] = [
+    (56, 60, 1 << 17),
+    (59, 62, 1 << 18),
+    (58, 61, 1 << 19),
+    (54, 55, 1 << 20),
+    (57, 57, 1 << 16),
+];
+
+#[cfg(any(test, target_os = "macos"))]
+pub fn modifier_down(key: u16, flags: u64, held: bool) -> bool {
+    MODIFIERS
+        .iter()
+        .any(|&(a, b, mask)| (key == a || key == b) && flags & mask != 0 && (a == b || !held))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Default, Clone, Copy)]
+pub struct Modifiers(u16);
+
+#[cfg(any(test, target_os = "macos"))]
+impl Modifiers {
+    pub fn change(&mut self, key: u16, down: bool) -> u64 {
+        if (54..=62).contains(&key) {
+            let bit = 1 << (key - 54);
+            if down {
+                self.0 |= bit
+            } else {
+                self.0 &= !bit
+            }
+        }
+        let mut flags = 0;
+        for (a, b, mask) in MODIFIERS {
+            if self.0 & ((1 << (a - 54)) | (1 << (b - 54))) != 0 {
+                flags |= mask;
+            }
+        }
+        flags
+    }
+}
+
 #[test]
 fn physical_keys_round_trip() {
     for &(s, m) in TABLE {

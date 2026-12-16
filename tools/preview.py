@@ -1,4 +1,4 @@
-"""Coordinate a signed SkyGlide desktop preview. The watcher never publishes."""
+"""Coordinate a signed SkyGlide desktop release. The watcher never publishes."""
 import argparse
 import hashlib
 import json
@@ -30,8 +30,8 @@ def require(condition, message):
 
 
 def version_tuple(value):
-    require(re.fullmatch(r"0\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", value),
-            "Expected a numeric 0.x preview")
+    require(re.fullmatch(r"(?:0|1)\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", value),
+            "Expected a numeric 0.x preview or 1.x release")
     return tuple(map(int, value.split(".")))
 
 
@@ -193,9 +193,9 @@ def download(asset):
 
 
 def snapshot(release, version, commit):
-    require(release["draft"] is True and release["prerelease"] is True
+    require(release["draft"] is True and release["prerelease"] is (version_tuple(version)[0] == 0)
             and release["tag_name"] == "v" + version and release["target_commitish"] == commit
-            and re.fullmatch("[a-f0-9]{40}", commit), "Expected a draft preview pinned to the exact commit")
+            and re.fullmatch("[a-f0-9]{40}", commit), "Expected a draft with the correct channel and exact commit")
     return {name: (a["id"], a["size"], a["digest"]) for name, a in asset_map(release).items()}
 
 
@@ -236,9 +236,12 @@ def process(release, version, commit, *, publish=False):
         # Only an explicit foreground invocation can reach this operation.
         require(api("commits/main")["sha"] == commit, "The main branch has moved")
         require(snapshot(api(endpoint), version, commit) == initial, "Draft changed before publication")
-        result = api(endpoint, "-X", "PATCH", "-F", "draft=false", "-F", "prerelease=true",
-                     "-f", "make_latest=false")
-        require(result["draft"] is False and result["tag_name"] == "v" + version, "Publication unconfirmed")
+        preview = release["prerelease"]
+        result = api(endpoint, "-X", "PATCH", "-F", "draft=false",
+                     "-F", "prerelease=" + ("true" if preview else "false"),
+                     "-f", "make_latest=" + ("false" if preview else "true"))
+        require(result["draft"] is False and result["prerelease"] is preview
+                and result["tag_name"] == "v" + version, "Publication unconfirmed")
         print(result["html_url"])
 
 

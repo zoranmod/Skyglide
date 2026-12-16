@@ -1,5 +1,4 @@
 // Adapted from Skyshot 0683cde (zoranmod), GPL-3.0-or-later.
-#![allow(dead_code)]
 //! Text for tiny-skia surfaces. The system rasterises the glyphs and their coverage is blended
 //! into the BGRA buffer with a real alpha channel, so text also works on see-through windows.
 //! (GDI on Windows: win/text.rs. Core Text on a Mac: mac/text.rs.)

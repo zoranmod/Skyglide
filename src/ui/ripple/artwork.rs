@@ -11,7 +11,14 @@ use tiny_skia::{Pixmap, PixmapRef, Transform};
 
 fn label(p: &mut Pixmap, x: i32, y: i32, s: &str, scale: f32, rgb: u32) {
     let (w, h) = (p.width() as i32, p.height() as i32);
-    text::draw(p.data_mut(), w, h, x, y, s, Font::Title, rgb, 255, scale);
+    text::draw(
+        p.data_mut(),
+        [w, h, x, y],
+        s,
+        Font::Title,
+        (rgb, 255),
+        scale,
+    );
 }
 
 fn backdrop(w: u32, h: u32) -> Pixmap {
@@ -158,10 +165,12 @@ fn arrow_artwork() {
         let j = i as f32 * 1.5;
         draw::fill_rrect(
             &mut p.as_mut(),
-            x as f32 - j,
-            y as f32 + 14. - j,
-            w as f32 + j * 2.,
-            h as f32 + j * 2.,
+            [
+                x as f32 - j,
+                y as f32 + 14. - j,
+                w as f32 + j * 2.,
+                h as f32 + j * 2.,
+            ],
             24. + j,
             0x030613,
             5,

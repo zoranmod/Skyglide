@@ -1,5 +1,4 @@
 // Adapted from Skyshot 0683cde (zoranmod), GPL-3.0-or-later.
-#![allow(dead_code)]
 //! A borderless window that shows a pixel buffer: what every SkyGlide window on a Mac is. The
 //! view passes the mouse and the keyboard on as plain events (in pixels of the buffer).
 
@@ -29,28 +28,11 @@ pub enum Ev {
     MouseUp(i32, i32),
     RightDown(i32, i32),
     RightUp(i32, i32),
-    /// The middle button went down (AppKit's button 2; a side button is not it).
-    MiddleDown(i32, i32),
-    /// The middle button was let go.
-    MiddleUp(i32, i32),
-    /// The wheel or two fingers: positive is up. `precise` is a trackpad's fine movement.
-    Wheel(f64, bool),
-    /// Two fingers pinched on a trackpad: how much larger (positive) or smaller, as a part.
-    Magnify(f64),
     Key(KeyEv),
     /// The mouse left the window.
     Exited,
     /// The window is no longer the one that gets the keys.
     ResignKey,
-    /// Shift (or another modifier) was pressed or let go; whether Shift is now held.
-    Flags(bool),
-}
-
-/// Whether an "other" button's event is the middle button's (AppKit's button 2). The side
-/// buttons (3 and on: back, forward) do nothing in SkyGlide's windows.
-fn middle(e: &NSEvent) -> bool {
-    let n: isize = unsafe { msg_send![e, buttonNumber] };
-    n == 2
 }
 
 pub struct KeyEv {
@@ -58,12 +40,9 @@ pub struct KeyEv {
     pub code: u16,
     /// What the key types, with the modifiers held.
     pub chars: String,
-    /// The same without Cmd, Ctrl and Option.
-    pub plain: String,
     pub cmd: bool,
     pub shift: bool,
     pub ctrl: bool,
-    pub opt: bool,
 }
 
 pub struct ViewIvars {
@@ -160,33 +139,6 @@ define_class!(
             self.send(Ev::RightUp(x, y));
         }
 
-        #[unsafe(method(otherMouseDown:))]
-        fn other_mouse_down(&self, e: &NSEvent) {
-            if !middle(e) {
-                return;
-            }
-            let (x, y) = self.at(e);
-            self.send(Ev::MiddleDown(x, y));
-        }
-
-        #[unsafe(method(otherMouseDragged:))]
-        fn other_mouse_dragged(&self, e: &NSEvent) {
-            if !middle(e) {
-                return;
-            }
-            let (x, y) = self.at(e);
-            self.send(Ev::MouseMove(x, y));
-        }
-
-        #[unsafe(method(otherMouseUp:))]
-        fn other_mouse_up(&self, e: &NSEvent) {
-            if !middle(e) {
-                return;
-            }
-            let (x, y) = self.at(e);
-            self.send(Ev::MiddleUp(x, y));
-        }
-
         // (taken here so the system does not show its own menu on a right click)
         #[unsafe(method(rightMouseDown:))]
         fn right_mouse_down(&self,e:&NSEvent) {
@@ -198,44 +150,18 @@ define_class!(
             self.send(Ev::Exited);
         }
 
-        #[unsafe(method(scrollWheel:))]
-        fn scroll_wheel(&self, e: &NSEvent) {
-            let dy: f64 = unsafe { msg_send![e, scrollingDeltaY] };
-            let precise: bool = unsafe { msg_send![e, hasPreciseScrollingDeltas] };
-            if dy != 0.0 {
-                self.send(Ev::Wheel(dy, precise));
-            }
-        }
-
-        #[unsafe(method(magnifyWithEvent:))]
-        fn magnify(&self, e: &NSEvent) {
-            let m: f64 = unsafe { msg_send![e, magnification] };
-            if m != 0.0 && m.is_finite() {
-                self.send(Ev::Magnify(m));
-            }
-        }
-
-        #[unsafe(method(flagsChanged:))]
-        fn flags_changed(&self, e: &NSEvent) {
-            let flags: usize = unsafe { msg_send![e, modifierFlags] };
-            self.send(Ev::Flags(flags & (1 << 17) != 0));
-        }
-
         #[unsafe(method(keyDown:))]
         fn key_down(&self, e: &NSEvent) {
             unsafe {
                 let code: u16 = msg_send![e, keyCode];
                 let flags: usize = msg_send![e, modifierFlags];
                 let chars: Option<Retained<NSString>> = msg_send![e, characters];
-                let plain: Option<Retained<NSString>> = msg_send![e, charactersIgnoringModifiers];
                 self.send(Ev::Key(KeyEv {
                     code,
                     chars: chars.map(|s| s.to_string()).unwrap_or_default(),
-                    plain: plain.map(|s| s.to_string()).unwrap_or_default(),
                     cmd: flags & (1 << 20) != 0,
                     shift: flags & (1 << 17) != 0,
                     ctrl: flags & (1 << 18) != 0,
-                    opt: flags & (1 << 19) != 0,
                 }));
             }
         }
@@ -341,14 +267,8 @@ pub struct Surface {
     pub scale: f64,
     /// Whether the buffer has no see-through parts.
     opaque: bool,
-    /// The buffer is shown stretched over the whole window (`stretch_to`), as it was drawn for
-    /// another size: until the next `resize`.
-    stretched: std::cell::Cell<bool>,
 }
 
-/// How high a window floats: over everything (the overlay), over ordinary windows and the
-/// menu bar (panel, notes, the recording control).
-pub const LEVEL_OVERLAY: isize = 1000;
 pub const LEVEL_FLOAT: isize = 102;
 
 /// NSWindowStyleMaskNonactivatingPanel keeps the frontmost application active.
@@ -360,10 +280,7 @@ impl Surface {
     pub fn parking(x: i32, y: i32) -> Option<Self> {
         let s = Self::new_styled(
             Kind::Parking,
-            (x - 8) as f64,
-            (y - 4) as f64,
-            9.,
-            9.,
+            [(x - 8) as f64, (y - 4) as f64, 9., 9.],
             1.,
             LEVEL_FLOAT + 1,
             true,
@@ -408,27 +325,20 @@ impl Surface {
     /// its buffer has `scale` pixels to the point.
     pub fn new(
         kind: Kind,
-        x: f64,
-        y: f64,
-        w: f64,
-        h: f64,
+        [x, y, w, h]: [f64; 4],
         scale: f64,
         level: isize,
         key: bool,
         opaque: bool,
     ) -> Option<Surface> {
-        Self::new_styled(kind, x, y, w, h, scale, level, key, opaque, 0)
+        Self::new_styled(kind, [x, y, w, h], scale, level, key, opaque, 0)
     }
 
     /// As `new`, with a window style (`NONACTIVATING`: a click on it leaves the app in front
     /// where it is, with its keyboard).
-    #[allow(clippy::too_many_arguments)]
     pub fn new_styled(
         kind: Kind,
-        x: f64,
-        y: f64,
-        w: f64,
-        h: f64,
+        [x, y, w, h]: [f64; 4],
         scale: f64,
         level: isize,
         key: bool,
@@ -476,7 +386,6 @@ impl Surface {
                 h: ph,
                 scale,
                 opaque,
-                stretched: std::cell::Cell::new(false),
             })
         }
     }
@@ -524,18 +433,11 @@ impl Surface {
         }
     }
 
-    /// A new number of pixels to the point (the window went to another screen).
-    pub fn set_scale(&mut self, k: f64) {
-        self.scale = k;
-        self.view.ivars().scale.set(k);
-    }
-
     /// Puts the window at (x, y), `w` x `h` points (from the top-left of the main screen), with
     /// a buffer of that size; what it shows is drawn again by the caller.
     pub fn resize(&mut self, x: f64, y: f64, w: f64, h: f64) {
         let main_h = super::main_height();
         let frame = NSRect::new(NSPoint::new(x, main_h - (y + h)), NSSize::new(w, h));
-        self.stretched.set(false);
         let (pw, ph) = (
             (w * self.scale).round() as i32,
             (h * self.scale).round() as i32,
@@ -579,10 +481,6 @@ impl Surface {
     /// Copies the part of the buffer under `dirty` (points) to the screen. For the view's
     /// draw event only.
     pub fn blit(&self, dirty: NSRect) {
-        if self.stretched.get() {
-            self.blit_stretched();
-            return;
-        }
         let s = self.scale;
         let l = ((dirty.origin.x * s).floor() as i32).clamp(0, self.w);
         let t = ((dirty.origin.y * s).floor() as i32).clamp(0, self.h);
@@ -645,60 +543,6 @@ impl Surface {
                 NSRect::new(NSPoint::new(x, 0.0), NSSize::new(w, h)),
                 image,
             );
-            CGContextRestoreGState(ctx);
-            CGImageRelease(image);
-            CGDataProviderRelease(provider);
-        }
-    }
-
-    /// The whole buffer drawn over the whole view, smoothly scaled.
-    fn blit_stretched(&self) {
-        if self.w <= 0 || self.h <= 0 {
-            return;
-        }
-        unsafe {
-            let gc: Option<Retained<AnyObject>> =
-                msg_send![class!(NSGraphicsContext), currentContext];
-            let Some(gc) = gc else { return };
-            let ctx: *mut CGContext = msg_send![&*gc, CGContext];
-            let ctx = ctx as Ref;
-            let bounds: NSRect = msg_send![&*self.view, bounds];
-            let row = self.w as usize * 4;
-            let provider = CGDataProviderCreateWithData(
-                std::ptr::null_mut(),
-                self.buf.as_ptr() as *const c_void,
-                row * self.h as usize,
-                None,
-            );
-            if provider.is_null() {
-                return;
-            }
-            let info = if self.opaque { BGRX } else { BGRA_PREMUL };
-            let image = CGImageCreate(
-                self.w as usize,
-                self.h as usize,
-                8,
-                32,
-                row,
-                srgb(),
-                info,
-                provider,
-                std::ptr::null(),
-                false,
-                0,
-            );
-            if image.is_null() {
-                CGDataProviderRelease(provider);
-                return;
-            }
-            CGContextSaveGState(ctx);
-            CGContextTranslateCTM(ctx, 0.0, bounds.size.height);
-            CGContextScaleCTM(ctx, 1.0, -1.0);
-            CGContextSetInterpolationQuality(
-                ctx, 2, /* low: quick, and smooth enough while it moves */
-            );
-            CGContextSetBlendMode(ctx, 17);
-            CGContextDrawImage(ctx, NSRect::new(NSPoint::new(0.0, 0.0), bounds.size), image);
             CGContextRestoreGState(ctx);
             CGImageRelease(image);
             CGDataProviderRelease(provider);

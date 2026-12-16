@@ -70,3 +70,11 @@ cat "$report"
 - If the status is `Needs(InputMonitoring)` or the tap is missing key events, review Input Monitoring. Retest with a fresh process after updating a grant.
 
 The diagnostic creates a temporary tap only if posting is allowed and drops it without running the event loop. It cannot test a physical handoff. For a release upgrade, verify the same access again after installing the next build signed with the same identity. Repeated clicks on an unchanged permission should take the user back to Settings without requesting the same grant again.
+
+## Final desktop checks
+
+- [ ] Stack two local monitors on A and put B to their right. Cross from the lower monitor to B and return without vertical movement. Repeat with horizontal monitors, a vertical crossing, a gap and different scales.
+- [ ] Use A to cross B into C. Move B's physical pointer. B should regain local control on the first request while A keeps controlling C. Repeat with C unavailable.
+- [ ] Share the keyboard in both directions. Hold left and right Shift, release either one and type. The remaining Shift should work until released. Repeat with Command, Control and Option and cross the edge after releasing both keys.
+- [ ] Sleep and wake while controlling the other device. Verify the local pointer is visible and no remote button or key stays down. Reconnect and cross in both directions.
+- [ ] In a disposable test installation, run two signed updates and check that only the most recent confirmed backup remains. Check a failed start leaves older backups alone.

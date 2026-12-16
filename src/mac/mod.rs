@@ -88,6 +88,8 @@ struct Host {
     lost: Option<Instant>,
     last_check: Option<Instant>,
     frames: Option<Retained<AnyObject>>,
+    check_timer: Retained<AnyObject>,
+    connected: bool,
     tip: String,
     status: ui::status::Status,
 }
@@ -106,10 +108,7 @@ impl Pulse {
         let (x, y) = fx.origin(fx.w / 2, fx.h / 2);
         let surface = Surface::new_styled(
             kind,
-            x as f64,
-            y as f64,
-            (fx.w / 2) as f64,
-            (fx.h / 2) as f64,
+            [x as f64, y as f64, (fx.w / 2) as f64, (fx.h / 2) as f64],
             2.,
             surface::LEVEL_FLOAT,
             false,
@@ -179,6 +178,7 @@ define_class!(
         #[unsafe(method(check:))]
         fn check(&self,_:Option<&AnyObject>){
             with_host(|h| {
+                crate::update::rollback::started();
                 if !input::hold_cursor() {
                     h.app.stop();
                 }
@@ -235,6 +235,18 @@ impl Host {
             }
             true
         });
+        let connected = self.app.needs_input();
+        if connected != self.connected {
+            self.connected = connected;
+            unsafe {
+                let _: () = msg_send![&*self.check_timer, invalidate];
+            }
+            self.check_timer = schedule(
+                &self.target,
+                if connected { 0.075 } else { 0.5 },
+                sel!(check:),
+            );
+        }
         let changed = self.status.update(&self.app, || !reduce_motion());
         if let Some(animation) = ui::ripple::Animation::next(
             &mut self.app.engine,
@@ -364,10 +376,7 @@ impl Host {
         let (w, h) = panel.size();
         let Some(surface) = Surface::new(
             Kind::Panel,
-            x,
-            y,
-            w as f64 / k,
-            h as f64 / k,
+            [x, y, w as f64 / k, h as f64 / k],
             k,
             surface::LEVEL_FLOAT,
             true,
@@ -555,7 +564,7 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
                 .nth(1)
                 .is_some_and(|s| s == "--after-update");
         let app = App::new(cfg, input::screens(), true);
-        let timer = schedule(&target, 0.075, sel!(check:));
+        let check_timer = schedule(&target, 0.5, sel!(check:));
         let mut h = Host {
             app,
             item,
@@ -567,6 +576,8 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             lost: None,
             last_check: None,
             frames: None,
+            check_timer,
+            connected: false,
             tip: String::new(),
             status: Default::default(),
         };
@@ -577,7 +588,9 @@ pub fn run(cfg: Settings) -> std::io::Result<()> {
             with_host(|h| h.show());
         }
         let _: () = msg_send![&*ns, run];
-        let _: () = msg_send![&*timer, invalidate];
+        with_host(|h| {
+            let _: () = msg_send![&*h.check_timer, invalidate];
+        });
     }
     Ok(())
 }
